@@ -1,7 +1,6 @@
 package dev.jodie.frogcasino.repository
 
 import dev.jodie.frogcasino.model.Priority
-import dev.jodie.frogcasino.model.TodoItem
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
@@ -30,33 +29,3 @@ data class WeekStats(val days: List<DayStats>) {
         }
     }
 }
-
-/**
- * Checked todos still sitting in the active lists, by the day each was completed. Combined with
- * the archive this gives one definition of "done on a day" for both the header tally and the
- * stats chart. A todo this device never saw being checked counts towards [today].
- */
-fun pendingCompletions(
-    lists: Map<Priority, ListState>,
-    ledger: Ledger,
-    today: LocalDate,
-): Map<LocalDate, CompletedByPriority> {
-    val byDate = mutableMapOf<LocalDate, MutableMap<Priority, MutableList<String>>>()
-    for ((priority, state) in lists) {
-        val document = (state as? ListState.Loaded)?.document ?: continue
-        for (item in document.items) {
-            if (item !is TodoItem.Checkbox || !item.checked || item.text.isBlank()) continue
-            val date = ledger.completionDate(priority, item.text) ?: today
-            byDate.getOrPut(date, ::mutableMapOf).getOrPut(priority, ::mutableListOf) += item.text
-        }
-    }
-    return byDate
-}
-
-fun completedOn(
-    date: LocalDate,
-    archived: Map<LocalDate, CompletedByPriority>,
-    pending: Map<LocalDate, CompletedByPriority>,
-): CompletedByPriority = Priority.entries
-    .associateWith { archived[date]?.get(it).orEmpty() + pending[date]?.get(it).orEmpty() }
-    .filterValues { it.isNotEmpty() }

@@ -1,11 +1,11 @@
 package dev.jodie.frogcasino.ui.screens
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -15,26 +15,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLocale
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Priority
+import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.WeekStats
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
-import dev.jodie.frogcasino.ui.WeekState
 import dev.jodie.frogcasino.ui.theme.color
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -51,7 +43,7 @@ fun StatsScreen(
     modifier: Modifier = Modifier
 ) {
     val week by viewModel.week.collectAsStateWithLifecycle()
-    val loaded = week as? WeekState.Loaded
+    val loaded = week.valueOrNull
 
     // A day picked by tapping; it only applies to the week it belongs to.
     var pickedDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
@@ -65,12 +57,7 @@ fun StatsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Done This Week", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = { viewModel.reloadAll() }) {
-                        Icon(imageVector = Icons.Default.Refresh, contentDescription = "Refresh Stats")
-                    }
-                }
+                title = { Text("Done This Week", fontWeight = FontWeight.Bold) }
             )
         }
     ) { innerPadding ->
@@ -91,43 +78,23 @@ fun StatsScreen(
             }
 
             when (val state = week) {
-                WeekState.Loading -> item {
+                Loadable.Loading -> item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
-                is WeekState.Failed -> item {
+                is Loadable.Failed -> item {
                     ErrorCard(title = "Can't read the completed-todo archive", detail = state.reason)
                 }
-                is WeekState.Loaded -> {
+                is Loadable.Loaded -> {
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            MetricCard(
-                                label = "WEEK TOTAL",
-                                value = state.stats.total,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                valueColor = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            MetricCard(
-                                label = "BUSIEST DAY",
-                                value = state.stats.busiestDayTotal,
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                valueColor = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        WeekTotalCard(state.value.stats.total)
                     }
 
                     item {
                         ChartCard(
-                            stats = state.stats,
-                            today = state.today,
+                            stats = state.value.stats,
+                            today = state.value.today,
                             selectedDate = selectedDay?.date,
                             onSelectDate = { pickedDate = it }
                         )
@@ -235,32 +202,25 @@ private fun WeekNavigation(stats: WeekStats?, canGoForward: Boolean, onPrevious:
 }
 
 @Composable
-private fun MetricCard(
-    label: String,
-    value: Int,
-    containerColor: Color,
-    labelColor: Color,
-    valueColor: Color,
-    modifier: Modifier = Modifier
-) {
+private fun WeekTotalCard(total: Int) {
     Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = containerColor.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = label,
+                text = "WEEK TOTAL",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = labelColor
+                color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "$value",
+                text = "$total",
                 fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = valueColor
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }
@@ -372,11 +332,6 @@ private fun CompletedTaskRow(priority: Priority, taskText: String) {
     }
 }
 
-private fun DrawScope.drawCentered(measurer: TextMeasurer, text: String, style: TextStyle, centerX: Float, bottom: Float) {
-    val layout = measurer.measure(text, style)
-    drawText(layout, topLeft = Offset(centerX - layout.size.width / 2f, bottom - layout.size.height))
-}
-
 @Composable
 private fun WeeklyStackedBarChart(
     stats: WeekStats,
@@ -385,94 +340,65 @@ private fun WeeklyStackedBarChart(
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val days = stats.days
     val maxCount = max(stats.busiestDayTotal, 1)
-
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
-    val textMeasurer = rememberTextMeasurer()
     val locale = LocalLocale.current.platformLocale
 
-    Canvas(
-        modifier = modifier.pointerInput(days) {
-            detectTapGestures { offset ->
-                val slotWidth = size.width / days.size.toFloat()
-                onSelectDate(days[(offset.x / slotWidth).toInt().coerceIn(days.indices)].date)
-            }
-        }
-    ) {
-        val labelAreaHeight = 32.dp.toPx()
-        val countAreaHeight = 24.dp.toPx()
-        val chartAreaHeight = size.height - labelAreaHeight - countAreaHeight
-        val chartBottom = size.height - labelAreaHeight
-
-        val slotWidth = size.width / days.size
-        val barWidth = slotWidth * 0.65f
-
-        days.forEachIndexed { i, day ->
-            val slotCenterX = i * slotWidth + slotWidth / 2f
-            val barLeft = slotCenterX - barWidth / 2f
+    Row(modifier = modifier) {
+        for (day in stats.days) {
             val isToday = day.date == today
             val isSelected = day.date == selectedDate
 
-            if (isSelected) {
-                drawRoundRect(
-                    color = primary.copy(alpha = 0.18f),
-                    topLeft = Offset(i * slotWidth + 2.dp.toPx(), 0f),
-                    size = Size(slotWidth - 4.dp.toPx(), size.height),
-                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                )
-            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) primary.copy(alpha = 0.18f) else Color.Transparent)
+                    .clickable { onSelectDate(day.date) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // The bar's share of the height is its share of the busiest day's total.
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(0.65f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val headroom = maxCount - day.total
+                    if (headroom > 0) Spacer(modifier = Modifier.weight(headroom.toFloat()))
+                    if (day.total > 0) {
+                        Text(text = day.total.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    // Stacked from the bottom up: Urgent, Frog, Normal, Snail
+                    for (priority in Priority.entries.reversed()) {
+                        val count = day.count(priority)
+                        if (count == 0) continue
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(count.toFloat())
+                                .background(priority.color)
+                        )
+                    }
+                }
 
-            // Stacked segments from bottom up: Urgent, Frog, Normal, Snail
-            var currentY = chartBottom
-            for (priority in Priority.entries) {
-                val count = day.count(priority)
-                if (count == 0) continue
-                val segmentHeight = max(
-                    count.toFloat() / maxCount * chartAreaHeight,
-                    4.dp.toPx() // Minimum sliver
-                )
-                currentY -= segmentHeight
-                drawRect(
-                    color = priority.color,
-                    topLeft = Offset(barLeft, currentY),
-                    size = Size(barWidth, segmentHeight)
-                )
-            }
-
-            if (day.total > 0) {
-                drawCentered(
-                    textMeasurer,
-                    day.total.toString(),
-                    TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = onSurface),
-                    centerX = slotCenterX,
-                    bottom = currentY - 2.dp.toPx()
-                )
-            }
-
-            drawCentered(
-                textMeasurer,
-                day.date.dayOfWeek.getDisplayName(DateTextStyle.NARROW, locale),
-                TextStyle(
+                Text(
+                    text = day.date.dayOfWeek.getDisplayName(DateTextStyle.NARROW, locale),
                     fontSize = 12.sp,
                     fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal,
                     color = when {
                         isToday -> primary
-                        isSelected -> onSurface
-                        else -> onSurfaceVariant
+                        isSelected -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                ),
-                centerX = slotCenterX,
-                bottom = size.height - 6.dp.toPx()
-            )
-
-            if (isToday) {
-                drawCircle(
-                    color = primary,
-                    radius = 3.dp.toPx(),
-                    center = Offset(slotCenterX, size.height - 2.dp.toPx())
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 2.dp)
+                        .size(6.dp)
+                        .background(if (isToday) primary else Color.Transparent, CircleShape)
                 )
             }
         }

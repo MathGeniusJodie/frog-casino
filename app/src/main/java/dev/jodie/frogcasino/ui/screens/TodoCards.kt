@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.jodie.frogcasino.model.MoveDirection
@@ -27,14 +29,14 @@ import dev.jodie.frogcasino.ui.theme.color
 /** Reorder buttons and the overflow menu shared by todo and note cards. */
 @Composable
 private fun ItemControls(
-    priority: Priority,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     convertLabel: String,
     convertIcon: ImageVector,
+    editLabel: String,
     deleteLabel: String,
+    onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
-    onEdit: (() -> Unit)? = null,
 ) {
     ReorderButton(Icons.Default.KeyboardArrowUp, "Move Up", canMoveUp) { onAction(ItemAction.Move(MoveDirection.UP)) }
     ReorderButton(Icons.Default.KeyboardArrowDown, "Move Down", canMoveDown) { onAction(ItemAction.Move(MoveDirection.DOWN)) }
@@ -45,8 +47,7 @@ private fun ItemControls(
         @Composable
         fun MenuItem(
             label: String,
-            icon: ImageVector?,
-            enabled: Boolean = true,
+            icon: ImageVector,
             tint: Color = LocalContentColor.current,
             onClick: () -> Unit,
         ) = DropdownMenuItem(
@@ -55,10 +56,7 @@ private fun ItemControls(
                 menuExpanded = false
                 onClick()
             },
-            leadingIcon = icon?.let {
-                { Icon(it, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)) }
-            },
-            enabled = enabled
+            leadingIcon = { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)) }
         )
 
         IconButton(
@@ -77,30 +75,8 @@ private fun ItemControls(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false }
         ) {
-            MenuItem("Move to Top", Icons.Default.VerticalAlignTop, enabled = canMoveUp) {
-                onAction(ItemAction.Move(MoveDirection.TOP))
-            }
-            MenuItem("Move to Bottom", Icons.Default.VerticalAlignBottom, enabled = canMoveDown) {
-                onAction(ItemAction.Move(MoveDirection.BOTTOM))
-            }
-            HorizontalDivider()
-            Text(
-                text = "MOVE TO PRIORITY",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-            Priority.entries.forEach { target ->
-                MenuItem("${target.emoji}  ${target.displayName}", icon = null, enabled = target != priority) {
-                    onAction(ItemAction.MoveTo(target))
-                }
-            }
-            HorizontalDivider()
             MenuItem(convertLabel, convertIcon) { onAction(ItemAction.Convert) }
-            if (onEdit != null) {
-                MenuItem("Edit Task", Icons.Default.Edit, onClick = onEdit)
-            }
+            MenuItem(editLabel, Icons.Default.Edit, onClick = onEdit)
             MenuItem(deleteLabel, Icons.Default.DeleteOutline, tint = MaterialTheme.colorScheme.error) {
                 onAction(ItemAction.Delete)
             }
@@ -124,6 +100,13 @@ private fun ReorderButton(icon: ImageVector, description: String, enabled: Boole
     }
 }
 
+private val INDENT_PER_COLUMN = 6.dp
+private val MAX_INDENT = 96.dp
+private const val TAB_COLUMNS = 4
+
+private fun indentWidth(indent: String): Dp =
+    (INDENT_PER_COLUMN * indent.sumOf { if (it == '\t') TAB_COLUMNS else 1 }).coerceAtMost(MAX_INDENT)
+
 @Composable
 fun TodoCard(
     priority: Priority,
@@ -131,7 +114,7 @@ fun TodoCard(
     isHighlighted: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
-    onToggle: () -> Unit,
+    onCheckedChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
 ) {
@@ -177,9 +160,11 @@ fun TodoCard(
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Sub-tasks are indented in the file; show them stepped in the same way.
+                Spacer(modifier = Modifier.width(indentWidth(item.indent)))
                 Checkbox(
                     checked = item.checked,
-                    onCheckedChange = { onToggle() },
+                    onCheckedChange = onCheckedChange,
                     colors = CheckboxDefaults.colors(
                         checkedColor = priority.color
                     )
@@ -197,39 +182,32 @@ fun TodoCard(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onToggle() },
+                        .clickable { onCheckedChange(!item.checked) },
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )
 
                 ItemControls(
-                    priority = priority,
                     canMoveUp = canMoveUp,
                     canMoveDown = canMoveDown,
                     convertLabel = "Convert to Note",
                     convertIcon = Icons.AutoMirrored.Filled.StickyNote2,
+                    editLabel = "Edit Task",
                     deleteLabel = "Delete",
-                    onAction = onAction,
                     onEdit = onEdit,
+                    onAction = onAction,
                 )
             }
         }
     }
 }
 
-/**
- * [draft] is the unsaved edit, if any. It is owned by the caller so it survives this card
- * leaving the screen.
- */
 @Composable
 fun NoteCard(
-    priority: Priority,
     item: TodoItem.Note,
-    draft: String?,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
-    onDraftChange: (String?) -> Unit,
-    onSave: () -> Unit,
+    onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
 ) {
     Card(
@@ -267,56 +245,26 @@ fun NoteCard(
                 Spacer(modifier = Modifier.weight(1f))
 
                 ItemControls(
-                    priority = priority,
                     canMoveUp = canMoveUp,
                     canMoveDown = canMoveDown,
                     convertLabel = "Convert to Task",
                     convertIcon = Icons.Default.CheckBox,
+                    editLabel = "Edit Note",
                     deleteLabel = "Delete Note",
+                    onEdit = onEdit,
                     onAction = onAction,
                 )
             }
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            OutlinedTextField(
-                value = draft ?: item.text,
-                onValueChange = { onDraftChange(it.takeIf { text -> text != item.text }) },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Note content / markdown...") },
-                minLines = 2,
-                maxLines = 10,
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                    focusedBorderColor = priority.color
-                ),
-                textStyle = MaterialTheme.typography.bodyMedium
+            Text(
+                text = item.text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onEdit)
             )
-
-            if (draft != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Unsaved changes",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { onDraftChange(null) }) {
-                        Text("Revert")
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(onClick = onSave) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Save")
-                    }
-                }
-            }
         }
     }
 }

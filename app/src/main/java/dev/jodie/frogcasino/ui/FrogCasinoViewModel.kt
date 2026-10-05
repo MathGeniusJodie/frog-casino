@@ -1,33 +1,32 @@
 package dev.jodie.frogcasino.ui
 
 import android.app.Application
-import android.net.Uri
+import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jodie.frogcasino.model.ItemId
+import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.Priority
+import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.TodoItem
 import dev.jodie.frogcasino.model.WheelSegment
+import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.CompletedByPriority
 import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.DeletedItem
 import dev.jodie.frogcasino.repository.DoneArchive
-import dev.jodie.frogcasino.repository.ListState
-import dev.jodie.frogcasino.repository.PointsState
-import dev.jodie.frogcasino.repository.RewardLedger
+import dev.jodie.frogcasino.repository.ItemGoneException
+import dev.jodie.frogcasino.repository.SpinCredits
 import dev.jodie.frogcasino.repository.SpinResult
-import dev.jodie.frogcasino.repository.StorageLedgerStore
 import dev.jodie.frogcasino.repository.ToodleRepository
 import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.repository.WeekStats
-import dev.jodie.frogcasino.repository.completedOn
-import dev.jodie.frogcasino.repository.pendingCompletions
-import dev.jodie.frogcasino.storage.ActiveStorage
 import dev.jodie.frogcasino.storage.FileStorageBackend
 import dev.jodie.frogcasino.storage.StorageBackend
-import dev.jodie.frogcasino.storage.StorageConfig
 import dev.jodie.frogcasino.storage.StorageManager
+import dev.jodie.frogcasino.storage.describe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -37,20 +36,17 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.Clock
+import java.io.IOException
 import java.time.LocalDate
-import kotlin.random.Random
 
 sealed interface ItemAction {
     data class Move(val direction: MoveDirection) : ItemAction
-    data class MoveTo(val priority: Priority) : ItemAction
 
     /** Todo to note, or note to todos. */
     data object Convert : ItemAction
@@ -75,143 +71,110 @@ data class UiMessage(val text: String, val action: Action? = null) {
 /** The dice pick. [roll] changes on every roll so landing on the same todo twice still registers. */
 data class Highlight(val id: ItemId, val roll: Int)
 
-/** [id] is unique per spin, including across process restarts, so the screen can tell which spins it has shown. */
-data class SpinEvent(val id: Long, val result: SpinResult)
-
-sealed interface WeekState {
-    data object Loading : WeekState
-    data class Loaded(val stats: WeekStats, val today: LocalDate, val isCurrentWeek: Boolean) : WeekState
-    data class Failed(val reason: String) : WeekState
-}
+/** The week the chart is showing. */
+data class Week(val stats: WeekStats, val today: LocalDate, val isCurrentWeek: Boolean)
 
 class FrogCasinoViewModel(application: Application) : AndroidViewModel(application) {
 
-    private sealed interface ArchiveState {
-        data object Loading : ArchiveState
-        data class Loaded(val days: Map<LocalDate, CompletedByPriority>) : ArchiveState
-        data class Failed(val reason: String) : ArchiveState
-    }
-
     private val storageManager = StorageManager(application)
-    private val clock: Clock = Clock.systemDefaultZone()
-    private val backend: () -> StorageBackend = { storageManager.active.value.backend }
-    private val ledger = RewardLedger(StorageLedgerStore(FileStorageBackend(application.filesDir)))
+    private val backend: () -> StorageBackend = { FileStorageBackend(storageManager.folder.value) }
+    private val spinPrefs = application.getSharedPreferences("spin_credits", Context.MODE_PRIVATE)
+    private val spins = SpinCredits(spinPrefs.getInt(KEY_SPINS, 0)) { spinPrefs.edit { putInt(KEY_SPINS, it) } }
     private val doneArchive = DoneArchive(backend)
-    private val toodle = ToodleRepository(backend, doneArchive, ledger, clock)
-    private val twirl = TwirlRepository(backend, ledger)
+    private val toodle = ToodleRepository(backend, doneArchive, spins, LocalDate::now)
+    private val twirl = TwirlRepository(backend, spins)
 
     private val _messages = Channel<UiMessage>(Channel.BUFFERED)
     val messages: Flow<UiMessage> = _messages.receiveAsFlow()
 
-    val storage: StateFlow<ActiveStorage> = storageManager.active
-    val lists: StateFlow<Map<Priority, ListState>> = toodle.lists
-    val points: StateFlow<PointsState> = twirl.points
+    val folder: StateFlow<File> = storageManager.folder
+    val lists: StateFlow<Map<Priority, Loadable<TodoDocument>>> = toodle.lists
+    val points: StateFlow<Loadable<Long>> = twirl.points
 
-    val spinCredits: StateFlow<Int> = ledger.state.map { it.spinCredits }.eagerly(0)
+    val spinCredits: StateFlow<Int> = spins.state
 
     private val _highlight = MutableStateFlow<Highlight?>(null)
     val highlight: StateFlow<Highlight?> = _highlight.asStateFlow()
 
-    /** Unsaved note edits, held here so they outlive scrolling, tab switches and reloads. */
-    private val _noteDrafts = MutableStateFlow<Map<ItemId, String>>(emptyMap())
-    val noteDrafts: StateFlow<Map<ItemId, String>> = _noteDrafts.asStateFlow()
+    private val _lastSpin = MutableStateFlow<SpinResult?>(null)
+    val lastSpin: StateFlow<SpinResult?> = _lastSpin.asStateFlow()
 
-    private val _lastSpin = MutableStateFlow<SpinEvent?>(null)
-    val lastSpin: StateFlow<SpinEvent?> = _lastSpin.asStateFlow()
-
-    private val _recentSpins = MutableStateFlow<List<SpinEvent>>(emptyList())
-    val recentSpins: StateFlow<List<SpinEvent>> = _recentSpins.asStateFlow()
-
-    /** Names present in the storage root, or null while unknown or unreadable. */
-    private val _rootFiles = MutableStateFlow<Set<String>?>(null)
-    val rootFiles: StateFlow<Set<String>?> = _rootFiles.asStateFlow()
-
-    private val today = MutableStateFlow(LocalDate.now(clock))
+    private val today = MutableStateFlow(LocalDate.now())
     private val weekOffset = MutableStateFlow(0L)
-    private val archive = MutableStateFlow<ArchiveState>(ArchiveState.Loading)
-    private val pending = combine(lists, ledger.state, today, ::pendingCompletions)
+    private val archive = MutableStateFlow<Loadable<Map<LocalDate, CompletedByPriority>>>(Loadable.Loading)
 
-    val doneToday: StateFlow<Int> = combine(archive, pending, today) { archive, pending, today ->
-        completedOn(today, (archive as? ArchiveState.Loaded)?.days.orEmpty(), pending).values.sumOf { it.size }
+    val doneToday: StateFlow<Int> = combine(archive, today) { archive, today ->
+        archive.valueOrNull?.get(today).orEmpty().values.sumOf { it.size }
     }.eagerly(0)
 
-    val week: StateFlow<WeekState> = combine(archive, pending, today, weekOffset) { archive, pending, today, offset ->
+    val week: StateFlow<Loadable<Week>> = combine(archive, today, weekOffset) { archive, today, offset ->
         val dates = WeekStats.datesOf(today, offset)
         when (archive) {
-            ArchiveState.Loading -> WeekState.Loading
-            is ArchiveState.Failed -> WeekState.Failed(archive.reason)
-            is ArchiveState.Loaded ->
+            Loadable.Loading -> Loadable.Loading
+            is Loadable.Failed -> archive
+            is Loadable.Loaded ->
                 // The archive in hand may still be for the week being navigated away from.
-                if (!archive.days.keys.containsAll(dates)) {
-                    WeekState.Loading
+                if (!archive.value.keys.containsAll(dates)) {
+                    Loadable.Loading
                 } else {
-                    val days = dates.map { DayStats(it, completedOn(it, archive.days, pending)) }
-                    WeekState.Loaded(WeekStats(days), today, isCurrentWeek = offset == 0L)
+                    val days = dates.map { DayStats(it, archive.value.getValue(it)) }
+                    Loadable.Loaded(Week(WeekStats(days), today, isCurrentWeek = offset == 0L))
                 }
         }
-    }.eagerly(WeekState.Loading)
+    }.eagerly(Loadable.Loading)
 
     private var reloadJob: Job? = null
     private var archiveJob: Job? = null
-    private var seedChecked = false
-    private var spinInFlight = false
     private var diceRolls = 0
 
     private fun <T> Flow<T>.eagerly(initial: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, initial)
 
     private fun report(error: Throwable) {
-        _messages.trySend(UiMessage(error.message ?: error.javaClass.simpleName))
+        _messages.trySend(UiMessage(error.describe()))
     }
 
     fun notify(text: String) {
         _messages.trySend(UiMessage(text))
     }
 
-    private fun launchReporting(block: suspend () -> Result<*>) = viewModelScope.launch {
-        block().onFailure(::report)
+    /** Storage and the repositories fail with an [IOException], which is shown to the user here. */
+    private fun launchReporting(block: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            block()
+        } catch (e: IOException) {
+            report(e)
+        }
     }
 
     // ---- Loading ----
 
     /** Files may have been changed by a sync client while the app was away, so every resume re-reads them. */
     fun onResume() {
-        today.value = LocalDate.now(clock)
-        storageManager.refresh()
         reloadAll()
     }
 
     fun reloadAll() {
         reloadJob?.cancel()
         reloadJob = viewModelScope.launch {
-            seedInternalStorageOnFirstRun()
             toodle.reload()
             twirl.reload()
-            _rootFiles.value = withContext(Dispatchers.IO) { backend().list("").getOrNull()?.toSet() }
         }
         loadArchive()
     }
 
+    /** Reads the done files of the week being shown, and of today. */
     private fun loadArchive() {
+        // The day may have changed since the last load.
+        today.value = LocalDate.now()
         archiveJob?.cancel()
         archiveJob = viewModelScope.launch {
             val dates = WeekStats.datesOf(today.value, weekOffset.value) + today.value
-            archive.value = doneArchive.read(dates.distinct()).fold(
-                onSuccess = { ArchiveState.Loaded(it) },
-                onFailure = { ArchiveState.Failed(it.message ?: it.javaClass.simpleName) },
-            )
+            archive.value = try {
+                Loadable.Loaded(doneArchive.read(dates.distinct()))
+            } catch (e: IOException) {
+                Loadable.Failed(e.describe())
+            }
         }
-    }
-
-    private suspend fun seedInternalStorageOnFirstRun() {
-        if (seedChecked || storage.value.config != StorageConfig.Internal) return
-        seedChecked = true
-        val isEmpty = withContext(Dispatchers.IO) { backend().list("").getOrNull()?.isEmpty() == true }
-        if (isEmpty) seedSamples().onFailure(::report)
-    }
-
-    private suspend fun seedSamples(): Result<Unit> {
-        toodle.seedMissing(SAMPLE_TODOS).onFailure { return Result.failure(it) }
-        return twirl.seedIfMissing(SAMPLE_POINTS)
     }
 
     // ---- Todos ----
@@ -220,41 +183,50 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     fun addNote(priority: Priority, text: String) = launchReporting { toodle.addNote(priority, text) }
 
-    fun toggle(priority: Priority, id: ItemId) = viewModelScope.launch {
-        toodle.toggle(priority, id)
-            .onSuccess { outcome ->
-                if (outcome.checked && _highlight.value?.id == id) _highlight.value = null
-                if (outcome.spinEarned) _messages.trySend(UiMessage("You earned a spin!", UiMessage.Action.OpenTwirl))
-            }
-            .onFailure(::report)
+    fun setChecked(priority: Priority, id: ItemId, checked: Boolean) = viewModelScope.launch {
+        try {
+            val spinEarned = toodle.setChecked(priority, id, checked)
+            if (checked && _highlight.value?.id == id) _highlight.value = null
+            if (spinEarned) _messages.trySend(UiMessage("You earned a spin!", UiMessage.Action.OpenTwirl))
+        } catch (e: IOException) {
+            report(e)
+        }
+        // Checking writes to today's done file, which the tally and the chart read.
+        if (checked) loadArchive()
     }
 
     fun updateTodo(priority: Priority, id: ItemId, text: String, newPriority: Priority) =
         launchReporting { toodle.updateTodo(priority, id, text, newPriority) }
 
-    fun setNoteDraft(id: ItemId, text: String?) = _noteDrafts.update { drafts ->
-        if (text == null) drafts - id else drafts + (id to text)
+    fun saveNote(priority: Priority, id: ItemId, text: String) {
+        // Saving a note as nothing removes it; going through delete makes that undoable.
+        if (text.isBlank()) {
+            onItemAction(priority, id, ItemAction.Delete)
+            return
+        }
+        launchReporting {
+            try {
+                toodle.updateNote(priority, id, text)
+            } catch (e: ItemGoneException) {
+                // The note was changed elsewhere while it was being edited. The edit has nothing
+                // left to be saved onto, so it is kept as a note of its own rather than dropped.
+                toodle.addNote(priority, text)
+                notify("That note changed on disk, so your edit was added as a new note")
+            }
+        }
     }
 
-    fun saveNote(priority: Priority, id: ItemId) = viewModelScope.launch {
-        val draft = _noteDrafts.value[id] ?: return@launch
-        toodle.updateNote(priority, id, draft)
-            .onSuccess { setNoteDraft(id, null) }
-            .onFailure(::report)
-    }
+    // ---- Item actions ----
 
-    fun onItemAction(priority: Priority, id: ItemId, action: ItemAction) = viewModelScope.launch {
+    fun onItemAction(priority: Priority, id: ItemId, action: ItemAction) = launchReporting {
         when (action) {
-            is ItemAction.Move -> toodle.move(priority, id, action.direction).onFailure(::report)
-            is ItemAction.MoveTo -> toodle.moveToPriority(priority, action.priority, id).onFailure(::report)
-            ItemAction.Convert -> toodle.convert(priority, id).onFailure(::report)
-            ItemAction.Delete -> toodle.delete(priority, id)
-                .onSuccess { deleted ->
-                    if (_highlight.value?.id == id) _highlight.value = null
-                    setNoteDraft(id, null)
-                    _messages.trySend(UiMessage("Deleted", UiMessage.Action.UndoDelete(deleted)))
-                }
-                .onFailure(::report)
+            is ItemAction.Move -> toodle.move(priority, id, action.direction)
+            ItemAction.Convert -> toodle.convert(priority, id)
+            ItemAction.Delete -> {
+                val deleted = toodle.delete(priority, id)
+                if (_highlight.value?.id == id) _highlight.value = null
+                _messages.trySend(UiMessage("Deleted", UiMessage.Action.UndoDelete(deleted)))
+            }
         }
     }
 
@@ -265,40 +237,32 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
         val candidates = lists.value
             .filterKeys { within == null || it == within }
             .values
-            .flatMap { (it as? ListState.Loaded)?.document?.items.orEmpty() }
+            .flatMap { it.valueOrNull?.items.orEmpty() }
             .filter { it is TodoItem.Checkbox && !it.checked && it.text.isNotBlank() }
         val chosen = candidates.randomOrNull()
         _highlight.value = chosen?.let { Highlight(it.id, ++diceRolls) }
         if (chosen == null) notify("Nothing left to pick from")
     }
 
-    fun archiveCompleted() = viewModelScope.launch {
-        val outcome = toodle.archiveCompleted()
-        if (outcome.archived > 0) notify("Archived ${outcome.archived} completed todos to ${DoneArchive.DIRECTORY}/")
+    fun clearCompleted() = viewModelScope.launch {
+        val outcome = toodle.clearCompleted()
+        if (outcome.cleared > 0) notify("Cleared ${outcome.cleared} completed todos")
         outcome.errors.forEach(::notify)
-        loadArchive()
     }
 
     // ---- Twirl ----
 
-    fun spin() {
-        if (spinInFlight) return
-        spinInFlight = true
-        viewModelScope.launch {
-            twirl.spin(WheelSegment.entries.random())
-                .onSuccess { result ->
-                    val event = SpinEvent(Random.nextLong(), result)
-                    _lastSpin.value = event
-                    _recentSpins.update { (listOf(event) + it).take(RECENT_SPINS) }
-                }
-                .onFailure(::report)
-            spinInFlight = false
+    /** Saves the win once the wheel has stopped on [segment]. */
+    fun spin(segment: WheelSegment) = launchReporting {
+        val result = twirl.spin(segment)
+        if (result == null) {
+            notify("No spins available. Complete an Urgent or Frog todo to earn one.")
+        } else {
+            _lastSpin.value = result
         }
     }
 
     fun setPoints(total: Long) = launchReporting { twirl.setTotal(total) }
-
-    fun reloadPoints() = viewModelScope.launch { twirl.reload() }
 
     // ---- Stats ----
 
@@ -317,40 +281,22 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     fun hasAllFilesAccess(): Boolean = storageManager.hasAllFilesAccess()
 
-    private fun select(config: StorageConfig, confirmation: String) {
-        storageManager.select(config)
-            .onSuccess {
-                notify(confirmation)
-                reloadAll()
-            }
-            .onFailure(::report)
-    }
-
-    fun useInternalStorage() = select(StorageConfig.Internal, "Using internal app storage")
-
-    fun useSafFolder(treeUri: Uri) = select(StorageConfig.Saf(treeUri), "Folder selected")
-
-    /** Requires all-files access to already be granted; see [hasAllFilesAccess]. */
-    fun useCustomPath(path: String) = viewModelScope.launch {
-        val isDirectory = withContext(Dispatchers.IO) { File(path).isDirectory }
-        if (isDirectory) select(StorageConfig.CustomPath(path), "Using $path") else notify("$path is not an existing folder")
-    }
-
-    fun createSampleFiles() = viewModelScope.launch {
-        seedSamples()
-            .onSuccess { notify("Sample files created where none existed") }
-            .onFailure(::report)
+    private fun select(folder: File) {
+        storageManager.select(folder)
+        notify("Using $folder")
         reloadAll()
     }
 
+    fun useDefaultFolder() = select(storageManager.defaultFolder)
+
+    /** Requires all-files access to already be granted; see [hasAllFilesAccess]. */
+    fun useFolder(path: String) = viewModelScope.launch {
+        val folder = File(path)
+        val isDirectory = withContext(Dispatchers.IO) { folder.isDirectory }
+        if (isDirectory) select(folder) else notify("$path is not an existing folder")
+    }
+
     private companion object {
-        const val RECENT_SPINS = 10
-        const val SAMPLE_POINTS = 42L
-        val SAMPLE_TODOS = mapOf(
-            Priority.URGENT to "- [ ] test frog casino on android\n- [ ] stretch\n- [ ] backup work computer\n",
-            Priority.FROG to "- [ ] deep work session\n- [ ] write song lyrics\n",
-            Priority.NORMAL to "- [ ] water plants\n- [ ] grocery shopping\n- [ ] clean desk\n",
-            Priority.SNAIL to "- [ ] reorganize bookshelf\n- [ ] sort old bookmarks\n",
-        )
+        const val KEY_SPINS = "spin_credits"
     }
 }

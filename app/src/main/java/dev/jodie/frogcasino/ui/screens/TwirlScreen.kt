@@ -4,19 +4,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,12 +35,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.WheelSegment
-import dev.jodie.frogcasino.repository.PointsLocation
-import dev.jodie.frogcasino.repository.PointsState
+import dev.jodie.frogcasino.model.valueOrNull
+import dev.jodie.frogcasino.repository.SpinResult
 import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
-import dev.jodie.frogcasino.ui.SpinEvent
 import dev.jodie.frogcasino.ui.theme.FrogGreen
 import dev.jodie.frogcasino.ui.theme.PointerRed
 import dev.jodie.frogcasino.ui.theme.color
@@ -65,55 +61,46 @@ private fun restAngle(segment: WheelSegment): Float =
 @Composable
 fun TwirlScreen(
     viewModel: FrogCasinoViewModel,
-    modifier: Modifier = Modifier,
-    onNavigateToTodos: () -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     val points by viewModel.points.collectAsStateWithLifecycle()
     val spinCredits by viewModel.spinCredits.collectAsStateWithLifecycle()
     val lastSpin by viewModel.lastSpin.collectAsStateWithLifecycle()
-    val recentSpins by viewModel.recentSpins.collectAsStateWithLifecycle()
 
     val haptic = LocalHapticFeedback.current
-    var showEditPointsDialog by remember { mutableStateOf(false) }
+    var showEditPointsDialog by rememberSaveable { mutableStateOf(false) }
 
-    // The spin is committed to disk before the wheel moves; the animation only reveals it. A
-    // spin that hasn't finished animating (the screen was left mid-spin) is simply replayed.
-    var revealedSpinId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val unrevealed: SpinEvent? = lastSpin?.takeIf { it.id != revealedSpinId }
-    val isSpinning = unrevealed != null
-    val rotation = remember {
-        Animatable(lastSpin?.takeIf { it.id == revealedSpinId }?.let { restAngle(it.result.segment) } ?: 0f)
-    }
+    // The segment the wheel is turning towards. The win is only saved once it stops, so a spin
+    // that is abandoned by leaving the screen costs nothing.
+    var spinningTo by remember { mutableStateOf<WheelSegment?>(null) }
+    val isSpinning = spinningTo != null
+    val rotation = remember { Animatable(lastSpin?.let { restAngle(it.segment) } ?: 0f) }
 
-    LaunchedEffect(unrevealed?.id) {
-        val spin = unrevealed ?: return@LaunchedEffect
+    LaunchedEffect(spinningTo) {
+        val segment = spinningTo ?: return@LaunchedEffect
         val current = rotation.value
         val fullTurns = (5..8).random() * 360f
-        val remainder = (restAngle(spin.result.segment) - current).mod(360f)
+        val remainder = (restAngle(segment) - current).mod(360f)
         rotation.animateTo(
             targetValue = current + fullTurns + remainder,
             animationSpec = tween(durationMillis = SPIN_MILLIS, easing = FastOutSlowInEasing)
         )
-        revealedSpinId = spin.id
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        // Waited for, so the spin it spends is gone before another can be started.
+        viewModel.spin(segment).join()
+        spinningTo = null
     }
 
-    val loaded = points as? PointsState.Loaded
-    val canSpin = loaded != null && spinCredits > 0 && !isSpinning
-    // Don't give the result away while the wheel is still turning.
-    val shownTotal = loaded?.let { it.total - (unrevealed?.result?.segment?.points ?: 0) }
+    val total = points.valueOrNull
+    val canSpin = total != null && spinCredits > 0 && !isSpinning
+    val startSpin = { spinningTo = WheelSegment.entries.random() }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Twirl", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = { viewModel.reloadPoints() }) {
-                        Icon(imageVector = Icons.Default.Refresh, contentDescription = "Reload Total")
-                    }
-                }
+                title = { Text("Twirl", fontWeight = FontWeight.Bold) }
             )
         }
     ) { innerPadding ->
@@ -126,7 +113,7 @@ fun TwirlScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                PointsCard(points, shownTotal, onEdit = { showEditPointsDialog = true })
+                PointsCard(points, onEdit = { showEditPointsDialog = true })
             }
 
             item {
@@ -141,7 +128,7 @@ fun TwirlScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
-                            .clickable(enabled = canSpin) { viewModel.spin() }
+                            .clickable(enabled = canSpin, onClick = startSpin)
                     )
 
                     // Pointer at the top
@@ -164,13 +151,13 @@ fun TwirlScreen(
 
             lastSpin?.takeIf { !isSpinning }?.let { spin ->
                 item {
-                    SpinResultCard(spin, onNavigateToTodos)
+                    SpinResultCard(spin)
                 }
             }
 
             item {
                 Button(
-                    onClick = { viewModel.spin() },
+                    onClick = startSpin,
                     enabled = canSpin,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -198,32 +185,12 @@ fun TwirlScreen(
                     )
                 }
             }
-
-            // The spin still turning is left out so the history doesn't spoil it either.
-            val shownSpins = recentSpins.filter { it.id != unrevealed?.id }
-            if (shownSpins.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Recent Spins",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                    )
-                }
-
-                items(shownSpins, key = { it.id }) { spin ->
-                    RecentSpinRow(spin)
-                }
-            }
         }
     }
 
     if (showEditPointsDialog) {
         EditPointsDialog(
-            initial = loaded?.total,
+            initial = total,
             onDismiss = { showEditPointsDialog = false },
             onSave = {
                 viewModel.setPoints(it)
@@ -234,7 +201,7 @@ fun TwirlScreen(
 }
 
 @Composable
-private fun PointsCard(points: PointsState, shownTotal: Long?, onEdit: () -> Unit) {
+private fun PointsCard(points: Loadable<Long>, onEdit: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -258,7 +225,7 @@ private fun PointsCard(points: PointsState, shownTotal: Long?, onEdit: () -> Uni
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = shownTotal?.toString() ?: "–",
+                    text = points.valueOrNull?.toString() ?: "–",
                     fontSize = 44.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.primary
@@ -266,7 +233,7 @@ private fun PointsCard(points: PointsState, shownTotal: Long?, onEdit: () -> Uni
                 Spacer(modifier = Modifier.width(8.dp))
                 IconButton(
                     onClick = onEdit,
-                    enabled = points != PointsState.Loading,
+                    enabled = points != Loadable.Loading,
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
@@ -284,28 +251,16 @@ private fun PointsCard(points: PointsState, shownTotal: Long?, onEdit: () -> Uni
                 letterSpacing = 1.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            when (points) {
-                PointsState.Loading -> {}
-                is PointsState.Loaded -> Text(
-                    text = "Backing file: ${points.location.describe()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-                is PointsState.Unreadable -> ErrorCard(
-                    title = "Can't read ${points.location.describe()}",
+            if (points is Loadable.Failed) {
+                ErrorCard(
+                    title = "Can't read ${TwirlRepository.FILE_NAME}",
                     detail = "${points.reason}\nSpins are disabled so the file isn't overwritten. " +
                             "Fix the file, or set a total with the edit button.",
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = 12.dp)
                 )
             }
         }
     }
-}
-
-private fun PointsLocation.describe(): String = when (this) {
-    PointsLocation.LOCAL -> TwirlRepository.FILE_NAME
-    PointsLocation.PARENT -> "../${TwirlRepository.FILE_NAME}"
 }
 
 /** [rotationDegrees] is read during drawing, so a spin redraws the wheel without recomposing it. */
@@ -361,7 +316,7 @@ private fun Wheel(rotationDegrees: () -> Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SpinResultCard(spin: SpinEvent, onNavigateToTodos: () -> Unit) {
+private fun SpinResultCard(spin: SpinResult) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -369,89 +324,34 @@ private fun SpinResultCard(spin: SpinEvent, onNavigateToTodos: () -> Unit) {
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = "🎉", fontSize = 28.sp)
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Won +${spin.result.segment.points} frogpoints!",
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        text = "New total: ${spin.result.newTotal} points",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            FilledTonalButton(
-                onClick = onNavigateToTodos,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Back to Todos")
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentSpinRow(spin: SpinEvent) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        shape = RoundedCornerShape(10.dp)
-    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(spin.result.segment.color)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+            Text(text = "🎉", fontSize = 28.sp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "+${spin.result.segment.points} frogpoints",
-                    fontWeight = FontWeight.SemiBold
+                    text = "Won +${spin.segment.points} frogpoints!",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "New total: ${spin.newTotal} points",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
             }
-            Text(
-                text = "Total: ${spin.result.newTotal}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
 
 @Composable
 private fun EditPointsDialog(initial: Long?, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
-    var input by remember { mutableStateOf(initial?.toString().orEmpty()) }
+    var input by rememberSaveable { mutableStateOf(initial?.toString().orEmpty()) }
     // Save stays disabled until the field holds a number, so it can never fall back to zero.
     val parsed = input.toLongOrNull()
 

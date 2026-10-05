@@ -10,6 +10,7 @@ import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -17,6 +18,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import dev.jodie.frogcasino.model.Priority
 
 // A todo is one line in its file, so line breaks from a paste are folded into spaces as typed.
@@ -49,9 +51,10 @@ fun AddTodoDialog(
     onAddTodo: (Priority, String) -> Unit,
     onAddNote: (Priority, String) -> Unit
 ) {
-    var text by remember { mutableStateOf("") }
-    var selectedPriority by remember { mutableStateOf(defaultPriority) }
-    var isNote by remember { mutableStateOf(false) }
+    // Saveable, so rotating the screen doesn't throw away what has been typed.
+    var text by rememberSaveable { mutableStateOf("") }
+    var selectedPriority by rememberSaveable { mutableStateOf(defaultPriority) }
+    var isNote by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     fun submit() {
@@ -138,8 +141,8 @@ fun EditTodoDialog(
     onDismiss: () -> Unit,
     onSave: (String, Priority) -> Unit
 ) {
-    var text by remember { mutableStateOf(initialText) }
-    var selectedPriority by remember { mutableStateOf(priority) }
+    var text by rememberSaveable { mutableStateOf(initialText) }
+    var selectedPriority by rememberSaveable { mutableStateOf(priority) }
     val focusRequester = remember { FocusRequester() }
 
     fun submit() {
@@ -179,6 +182,50 @@ fun EditTodoDialog(
                 onClick = ::submit,
                 enabled = text.isNotBlank()
             ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun EditNoteDialog(
+    initialText: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var text by rememberSaveable { mutableStateOf(initialText) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // A note can be long, so a stray tap outside the dialog doesn't throw the edit away.
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("Edit Note") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Note content") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                minLines = 2,
+                maxLines = 10,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onSave(text) }) {
                 Text("Save")
             }
         },

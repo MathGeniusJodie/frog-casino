@@ -1,11 +1,10 @@
 package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.Priority
+import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.WeekStats
-import dev.jodie.frogcasino.repository.completedOn
-import dev.jodie.frogcasino.repository.pendingCompletions
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,7 +46,7 @@ class StatsTest {
         files["toodle_done/2026-09-09_frog.md"] = "- [x] c\n"
         files["toodle_done/2026-09-08_snail.md"] = "# nothing checked\n"
 
-        val days = app.doneArchive.read(WeekStats.datesOf(wednesday, 0)).getOrThrow()
+        val days = app.doneArchive.read(WeekStats.datesOf(wednesday, 0))
 
         assertEquals(7, days.size)
         assertEquals(mapOf(Priority.URGENT to listOf("a", "b"), Priority.FROG to listOf("c")), days[wednesday])
@@ -58,31 +57,28 @@ class StatsTest {
     fun anArchiveThatCannotBeReadIsAnErrorNotAnEmptyWeek(): Unit = runBlocking {
         files["toodle_done/2026-09-09_urgent.md"] = "- [x] a\n"
         app.storage.failingReads += "toodle_done/2026-09-09_urgent.md"
-        assertTrue(app.doneArchive.read(listOf(wednesday)).isFailure)
-
-        app.storage.failingReads.clear()
-        app.storage.failListing = true
-        assertTrue(app.doneArchive.read(listOf(wednesday)).isFailure)
+        assertTrue(runCatching { app.doneArchive.read(listOf(wednesday)) }.isFailure)
     }
 
     @Test
-    fun checkedButUnsweptTodosCountOnTheDayTheyWereCompleted(): Unit = runBlocking {
-        files["toodle_urgent.md"] = "- [ ] yesterday's\n- [x] checked elsewhere\n- [ ] open\n"
-        files["toodle_done/2026-09-09_urgent.md"] = "- [x] archived\n"
+    fun aTodoCountsOnTheDayItWasCheckedWhetherOrNotItHasBeenCleared(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] yesterday's\n- [ ] today's\n- [x] checked elsewhere\n- [ ] open\n"
+        files["toodle_done/2026-09-09_urgent.md"] = "- [x] earlier today\n"
         app.toodle.reload()
-        val yesterdays = app.toodle.lists.value.getValue(Priority.URGENT)
-            .let { (it as dev.jodie.frogcasino.repository.ListState.Loaded).document.items.first().id }
+        fun id(text: String) = app.toodle.lists.value.getValue(Priority.URGENT).valueOrNull!!
+            .items.single { it.text == text }.id
 
-        app.clock.date = wednesday.minusDays(1)
-        app.toodle.toggle(Priority.URGENT, yesterdays).getOrThrow()
-        app.clock.date = wednesday
+        app.today = wednesday.minusDays(1)
+        app.toodle.setChecked(Priority.URGENT, id("yesterday's"), true)
+        app.today = wednesday
+        app.toodle.setChecked(Priority.URGENT, id("today's"), true)
+        app.toodle.clearCompleted()
 
-        val pending = pendingCompletions(app.toodle.lists.value, app.ledger.state.value, wednesday)
-        val archived = app.doneArchive.read(WeekStats.datesOf(wednesday, 0)).getOrThrow()
-        val week = WeekStats(WeekStats.datesOf(wednesday, 0).map { DayStats(it, completedOn(it, archived, pending)) })
+        val archived = app.doneArchive.read(WeekStats.datesOf(wednesday, 0))
+        val week = WeekStats(WeekStats.datesOf(wednesday, 0).map { DayStats(it, archived.getValue(it)) })
 
         assertEquals(listOf("yesterday's"), week.days[2].completed[Priority.URGENT])
-        assertEquals(listOf("archived", "checked elsewhere"), week.days[3].completed[Priority.URGENT])
+        assertEquals(listOf("earlier today", "today's"), week.days[3].completed[Priority.URGENT])
         assertEquals(3, week.total)
         assertEquals(2, week.busiestDayTotal)
         assertEquals(2, week.days[3].count(Priority.URGENT))

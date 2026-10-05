@@ -2,12 +2,13 @@ package dev.jodie.frogcasino.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,16 +19,55 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jodie.frogcasino.model.ItemId
+import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Priority
+import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.TodoItem
-import dev.jodie.frogcasino.repository.ListState
+import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
 
-private val ListState?.items: List<TodoItem>
-    get() = (this as? ListState.Loaded)?.document?.items.orEmpty()
+private val Loadable<TodoDocument>?.items: List<TodoItem>
+    get() = valueOrNull?.items.orEmpty()
 
 private fun List<TodoItem>.count(checked: Boolean): Int =
     count { it is TodoItem.Checkbox && it.checked == checked }
+
+/** One row of the todo list. The list is drawn from these and the dice pick is found in them, so the two can't disagree. */
+private sealed interface ListRow {
+    val key: String
+
+    data class Unreadable(val priority: Priority, val reason: String) : ListRow {
+        override val key get() = "error_${priority.tag}"
+    }
+
+    data class Header(val priority: Priority) : ListRow {
+        override val key get() = "header_${priority.tag}"
+    }
+
+    data class Item(val priority: Priority, val item: TodoItem, val canMoveUp: Boolean, val canMoveDown: Boolean) : ListRow {
+        // The priority is part of the key because an item being moved between lists is briefly
+        // present in both.
+        override val key get() = "${priority.tag}/${item.id.value}"
+    }
+}
+
+private fun listRows(lists: Map<Priority, Loadable<TodoDocument>>, priorities: List<Priority>, withHeaders: Boolean): List<ListRow> = buildList {
+    for (priority in priorities) {
+        val state = lists[priority]
+        if (state is Loadable.Failed) add(ListRow.Unreadable(priority, state.reason))
+        val items = state.items
+        if (items.isEmpty()) continue
+        if (withHeaders) add(ListRow.Header(priority))
+        items.forEachIndexed { index, item ->
+            add(ListRow.Item(priority, item, canMoveUp = index > 0, canMoveDown = index < items.lastIndex))
+        }
+    }
+}
+
+private val EditingSaver = listSaver<Pair<Priority, ItemId>?, String>(
+    save = { editing -> editing?.let { (priority, id) -> listOf(priority.name, id.value) }.orEmpty() },
+    restore = { saved -> saved.takeIf { it.isNotEmpty() }?.let { (priority, id) -> Priority.valueOf(priority) to ItemId(id) } },
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,19 +78,21 @@ fun ToodleScreen(
     val lists by viewModel.lists.collectAsStateWithLifecycle()
     val doneToday by viewModel.doneToday.collectAsStateWithLifecycle()
     val highlight by viewModel.highlight.collectAsStateWithLifecycle()
-    val noteDrafts by viewModel.noteDrafts.collectAsStateWithLifecycle()
 
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
 
     /** The priority tab being shown, or null for the "All" tab. */
     var filter by rememberSaveable { mutableStateOf<Priority?>(null) }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Pair<Priority, ItemId>?>(null) }
-    var showArchiveDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable(stateSaver = EditingSaver) { mutableStateOf(null) }
+    var editingNote by rememberSaveable(stateSaver = EditingSaver) { mutableStateOf(null) }
+    var showClearDialog by rememberSaveable { mutableStateOf(false) }
 
     val totalChecked = lists.values.sumOf { it.items.count(checked = true) }
     val displayedPriorities = filter?.let(::listOf) ?: Priority.entries
+    // Each list gets a header row on the "All" tab.
+    val rows = remember(lists, filter) { listRows(lists, displayedPriorities, withHeaders = filter == null) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -83,9 +125,9 @@ fun ToodleScreen(
                         )
                     }
 
-                    // Archive / Sweep button
+                    // Clear completed button
                     IconButton(
-                        onClick = { showArchiveDialog = true },
+                        onClick = { showClearDialog = true },
                         enabled = totalChecked > 0
                     ) {
                         BadgedBox(
@@ -97,7 +139,7 @@ fun ToodleScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CleaningServices,
-                                contentDescription = "Archive Completed Todos"
+                                contentDescription = "Clear Completed Todos"
                             )
                         }
                     }
@@ -144,29 +186,18 @@ fun ToodleScreen(
                 }
             }
 
-            // Scroll the dice pick into view. Each list contributes a header row on the "All"
-            // tab, and an error row when its file can't be read.
+            // Scroll the dice pick into view.
             LaunchedEffect(highlight) {
                 val target = highlight ?: return@LaunchedEffect
-                var index = 0
-                for (priority in displayedPriorities) {
-                    val state = lists[priority]
-                    if (state is ListState.Unreadable) index++
-                    val items = state.items
-                    if (items.isEmpty()) continue
-                    if (filter == null) index++
-                    val position = items.indexOfFirst { it.id == target.id }
-                    if (position != -1) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        listState.animateScrollToItem(index + position)
-                        break
-                    }
-                    index += items.size
+                val index = rows.indexOfFirst { it is ListRow.Item && it.item.id == target.id }
+                if (index != -1) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    listState.animateScrollToItem(index)
                 }
             }
 
-            val isLoading = displayedPriorities.all { lists[it] is ListState.Loading }
-            val isEmpty = displayedPriorities.all { (lists[it] as? ListState.Loaded)?.document?.items?.isEmpty() == true }
+            val isLoading = displayedPriorities.all { lists[it] is Loadable.Loading }
+            val isEmpty = displayedPriorities.all { lists[it].valueOrNull?.items?.isEmpty() == true }
 
             when {
                 isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -179,54 +210,34 @@ fun ToodleScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    for (priority in displayedPriorities) {
-                        val state = lists[priority]
-                        if (state is ListState.Unreadable) {
-                            item(key = "error_${priority.tag}") {
-                                UnreadableCard(priority, state.reason)
-                            }
-                        }
-                        val items = state.items
-                        if (items.isEmpty()) continue
-
-                        if (filter == null) {
-                            item(key = "header_${priority.tag}") {
-                                Text(
-                                    text = priority.emoji,
-                                    fontSize = 18.sp,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                                )
-                            }
-                        }
-
-                        // The priority is part of the key because an item being moved between
-                        // lists is briefly present in both.
-                        itemsIndexed(items, key = { _, item -> "${priority.tag}/${item.id.value}" }) { index, item ->
-                            val canMoveUp = index > 0
-                            val canMoveDown = index < items.lastIndex
-                            when (item) {
+                    items(rows, key = { it.key }) { row ->
+                        when (row) {
+                            is ListRow.Unreadable -> UnreadableCard(row.priority, row.reason)
+                            is ListRow.Header -> Text(
+                                text = row.priority.emoji,
+                                fontSize = 18.sp,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                            is ListRow.Item -> when (val item = row.item) {
                                 is TodoItem.Checkbox -> TodoCard(
-                                    priority = priority,
+                                    priority = row.priority,
                                     item = item,
                                     isHighlighted = item.id == highlight?.id,
-                                    canMoveUp = canMoveUp,
-                                    canMoveDown = canMoveDown,
-                                    onToggle = {
+                                    canMoveUp = row.canMoveUp,
+                                    canMoveDown = row.canMoveDown,
+                                    onCheckedChange = { checked ->
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.toggle(priority, item.id)
+                                        viewModel.setChecked(row.priority, item.id, checked)
                                     },
-                                    onEdit = { editing = priority to item.id },
-                                    onAction = { viewModel.onItemAction(priority, item.id, it) }
+                                    onEdit = { editing = row.priority to item.id },
+                                    onAction = { viewModel.onItemAction(row.priority, item.id, it) }
                                 )
                                 is TodoItem.Note -> NoteCard(
-                                    priority = priority,
                                     item = item,
-                                    draft = noteDrafts[item.id],
-                                    canMoveUp = canMoveUp,
-                                    canMoveDown = canMoveDown,
-                                    onDraftChange = { viewModel.setNoteDraft(item.id, it) },
-                                    onSave = { viewModel.saveNote(priority, item.id) },
-                                    onAction = { viewModel.onItemAction(priority, item.id, it) }
+                                    canMoveUp = row.canMoveUp,
+                                    canMoveDown = row.canMoveDown,
+                                    onEdit = { editingNote = row.priority to item.id },
+                                    onAction = { viewModel.onItemAction(row.priority, item.id, it) }
                                 )
                             }
                         }
@@ -270,29 +281,41 @@ fun ToodleScreen(
         }
     }
 
-    if (showArchiveDialog) {
+    // Unlike a todo's, this dialog stays open if its note disappears: saving then adds what was
+    // typed as a new note, so a reload mid-edit doesn't lose it.
+    editingNote?.let { (priority, id) ->
+        EditNoteDialog(
+            initialText = lists[priority].items.find { it.id == id }?.text.orEmpty(),
+            onDismiss = { editingNote = null },
+            onSave = { newText ->
+                viewModel.saveNote(priority, id, newText)
+                editingNote = null
+            }
+        )
+    }
+
+    if (showClearDialog) {
         AlertDialog(
-            onDismissRequest = { showArchiveDialog = false },
-            title = { Text("Archive Completed Todos?") },
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("Clear Completed Todos?") },
             text = {
                 Text(
-                    "This will sweep $totalChecked completed task(s) into the " +
-                            "toodle_done/YYYY-MM-DD_<tag>.md file for the day each was completed, " +
-                            "and remove them from your active lists."
+                    "This will remove $totalChecked completed task(s) from your active lists. " +
+                            "Each was recorded in toodle_done/ when it was checked."
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.archiveCompleted()
-                        showArchiveDialog = false
+                        viewModel.clearCompleted()
+                        showClearDialog = false
                     }
                 ) {
-                    Text("Archive Now")
+                    Text("Clear")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showArchiveDialog = false }) {
+                TextButton(onClick = { showClearDialog = false }) {
                     Text("Cancel")
                 }
             }

@@ -3,7 +3,6 @@ package dev.jodie.frogcasino.repository
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.TodoItem
-import dev.jodie.frogcasino.storage.ReadResult
 import dev.jodie.frogcasino.storage.StorageBackend
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -14,47 +13,39 @@ import java.time.LocalDate
 /** Completed todo texts for one day, by priority. Priorities with nothing completed are absent. */
 typealias CompletedByPriority = Map<Priority, List<String>>
 
-internal fun Throwable.describe(): String = message ?: javaClass.simpleName
-
-/** The `toodle_done/YYYY-MM-DD_<tag>.md` files that completed todos are swept into. */
+/**
+ * The `toodle_done/YYYY-MM-DD_<tag>.md` files, where each todo is recorded on the day it is
+ * checked. Everything here fails with an [IOException].
+ */
 class DoneArchive(
     private val storage: () -> StorageBackend,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** Reads the archive for each of [dates]. Fails rather than report a day it couldn't read as empty. */
-    suspend fun read(dates: Collection<LocalDate>): Result<Map<LocalDate, CompletedByPriority>> = withContext(io) {
+    suspend fun read(dates: Collection<LocalDate>): Map<LocalDate, CompletedByPriority> = withContext(io) {
         val backend = storage()
-        // One listing up front, so days with nothing archived cost no further reads.
-        val present = backend.list(DIRECTORY).getOrElse { return@withContext Result.failure(it) }.toSet()
-        val days = dates.associateWith { date ->
+        dates.associateWith { date ->
             buildMap {
                 for (priority in Priority.entries) {
-                    val name = fileName(date, priority)
-                    if (name !in present) continue
-                    when (val result = backend.read("$DIRECTORY/$name")) {
-                        is ReadResult.Content -> completedTexts(result.text).takeIf { it.isNotEmpty() }?.let { put(priority, it) }
-                        ReadResult.Missing -> {}
-                        is ReadResult.Failed ->
-                            return@withContext Result.failure(IOException("Can't read $name: ${result.cause.describe()}", result.cause))
-                    }
+                    val texts = completedTexts(content(backend, date, priority))
+                    if (texts.isNotEmpty()) put(priority, texts)
                 }
             }
         }
-        Result.success(days)
     }
 
-    suspend fun append(date: LocalDate, priority: Priority, texts: List<String>): Result<Unit> = withContext(io) {
-        val backend = storage()
-        val path = "$DIRECTORY/${fileName(date, priority)}"
-        val existing = when (val result = backend.read(path)) {
-            is ReadResult.Content -> result.text
-            ReadResult.Missing -> ""
-            is ReadResult.Failed ->
-                return@withContext Result.failure(IOException("Can't read $path: ${result.cause.describe()}", result.cause))
-        }
+    private fun path(date: LocalDate, priority: Priority): String = "$DIRECTORY/${fileName(date, priority)}"
+
+    /** A day with no file yet reads as an empty one. */
+    private fun content(backend: StorageBackend, date: LocalDate, priority: Priority): String =
+        backend.read(path(date, priority)).orEmpty()
+
+    /** Records [text] as completed on [date]. [backend] comes from the caller so the list and its record are written in the same place. */
+    suspend fun append(backend: StorageBackend, date: LocalDate, priority: Priority, text: String) = withContext(io) {
+        val existing = content(backend, date, priority)
         val separator = if (existing.isEmpty() || existing.endsWith("\n")) "" else "\n"
-        val added = texts.joinToString("") { TodoItem.Checkbox(it, TodoItem.Checkbox.Mark.CHECKED).lines().single() + "\n" }
-        backend.write(path, existing + separator + added)
+        val record = TodoItem.Checkbox.of(text).withChecked(true)
+        backend.write(path(date, priority), "$existing$separator${record.line}\n")
     }
 
     companion object {

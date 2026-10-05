@@ -117,7 +117,7 @@ fun MainScreen(viewModel: FrogCasinoViewModel = viewModel()) {
             screenStateHolder.SaveableStateProvider(currentScreen) {
                 when (currentScreen) {
                     Screen.TODOS -> ToodleScreen(viewModel)
-                    Screen.TWIRL -> TwirlScreen(viewModel, onNavigateToTodos = { currentScreen = Screen.TODOS })
+                    Screen.TWIRL -> TwirlScreen(viewModel)
                     Screen.STATS -> StatsScreen(viewModel)
                     Screen.SETTINGS -> SettingsScreen(viewModel)
                 }
