@@ -1,235 +1,253 @@
 package dev.jodie.frogcasino
 
+import dev.jodie.frogcasino.model.ItemId
+import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoItem
-import dev.jodie.frogcasino.repository.ToodleRepository
+import dev.jodie.frogcasino.repository.ItemGoneException
+import dev.jodie.frogcasino.repository.ListState
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 class ToodleRepositoryTest {
 
+    private val app = TestApp()
+    private val files get() = app.storage.files
+
+    private fun items(priority: Priority): List<TodoItem> =
+        (app.toodle.lists.value.getValue(priority) as ListState.Loaded).document.items
+
+    private fun id(priority: Priority, text: String): ItemId = items(priority).single { it.text == text }.id
+
     @Test
-    fun testLoadAndToggle() {
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_urgent.md", "- [ ] Task 1\n- [x] Task 2\n")
+    fun togglingWritesTheFileAndReportsTheNewState(): Unit = runBlocking {
+        files["toodle_normal.md"] = "- [ ] Task 1\n- [x] Task 2\n"
+        app.toodle.reload()
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
+        val outcome = app.toodle.toggle(Priority.NORMAL, id(Priority.NORMAL, "Task 1")).getOrThrow()
 
-        val urgentTodos = repo.todosByPriority.value[Priority.URGENT]
-        assertNotNull(urgentTodos)
-        assertEquals(2, urgentTodos!!.size)
-
-        val first = urgentTodos[0] as TodoItem.Checkbox
-        assertFalse(first.checked)
-
-        // Toggling urgent unchecked todo should check it and return true (trigger twirl!)
-        val triggerTwirl = repo.toggleTodo(Priority.URGENT, first.id)
-        assertTrue(triggerTwirl)
-
-        val updatedUrgent = repo.todosByPriority.value[Priority.URGENT]!!
-        val updatedFirst = updatedUrgent[0] as TodoItem.Checkbox
-        assertTrue(updatedFirst.checked)
+        assertTrue(outcome.checked)
+        assertEquals("- [x] Task 1\n- [x] Task 2\n", files["toodle_normal.md"])
+        assertTrue((items(Priority.NORMAL)[0] as TodoItem.Checkbox).checked)
     }
 
     @Test
-    fun testArchiveCompletedTodos() {
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_urgent.md", "- [x] Finish app\n- [ ] Keep this\n")
-        storage.writeText("toodle_frog.md", "- [x] Eat frog\n")
+    fun aFileThatCannotBeReadIsNeverOverwritten(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] precious\n"
+        app.storage.failingReads += "toodle_urgent.md"
+        app.toodle.reload()
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
-
-        val archivedCount = repo.archiveCompletedTodos()
-        assertEquals(2, archivedCount)
-
-        // Active urgent file should now only have the unchecked item
-        val urgentContent = storage.readText("toodle_urgent.md") ?: ""
-        assertEquals("- [ ] Keep this\n", urgentContent)
-
-        // Active frog file should be empty
-        val frogContent = storage.readText("toodle_frog.md") ?: ""
-        assertEquals("", frogContent)
-
-        // Done files should have been created with the archived items
-        val today = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-        val urgentDone = storage.readText("toodle_done/${today}_urgent.md")
-        assertNotNull(urgentDone)
-        assertTrue(urgentDone!!.contains("- [x] Finish app"))
-
-        val frogDone = storage.readText("toodle_done/${today}_frog.md")
-        assertNotNull(frogDone)
-        assertTrue(frogDone!!.contains("- [x] Eat frog"))
+        assertTrue(app.toodle.lists.value.getValue(Priority.URGENT) is ListState.Unreadable)
+        assertTrue(app.toodle.addTodo(Priority.URGENT, "new").isFailure)
+        assertEquals("- [ ] precious\n", files["toodle_urgent.md"])
     }
 
     @Test
-    fun testReorderTodos() {
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_urgent.md", "- [ ] A\n- [ ] B\n- [ ] C\n")
+    fun aFailedWriteLeavesTheListAsItWas(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] a\n"
+        app.toodle.reload()
+        app.storage.failingWrites += "toodle_urgent.md"
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
+        assertTrue(app.toodle.addTodo(Priority.URGENT, "b").isFailure)
+        assertTrue(app.toodle.toggle(Priority.URGENT, id(Priority.URGENT, "a")).isFailure)
 
-        val list = repo.todosByPriority.value[Priority.URGENT]!!
-        val idA = list[0].id
-        val idB = list[1].id
-        val idC = list[2].id
-
-        // Move B up -> should be B, A, C
-        repo.moveTodoUp(Priority.URGENT, idB)
-        var updated = repo.todosByPriority.value[Priority.URGENT]!!
-        assertEquals("B", updated[0].text)
-        assertEquals("A", updated[1].text)
-        assertEquals("C", updated[2].text)
-
-        // Move B down -> should be A, B, C
-        repo.moveTodoDown(Priority.URGENT, idB)
-        updated = repo.todosByPriority.value[Priority.URGENT]!!
-        assertEquals("A", updated[0].text)
-        assertEquals("B", updated[1].text)
-        assertEquals("C", updated[2].text)
-
-        // Move C to top -> should be C, A, B
-        repo.moveTodoToTop(Priority.URGENT, idC)
-        updated = repo.todosByPriority.value[Priority.URGENT]!!
-        assertEquals("C", updated[0].text)
-        assertEquals("A", updated[1].text)
-        assertEquals("B", updated[2].text)
-
-        // Move C to bottom -> should be A, B, C
-        repo.moveTodoToBottom(Priority.URGENT, idC)
-        updated = repo.todosByPriority.value[Priority.URGENT]!!
-        assertEquals("A", updated[0].text)
-        assertEquals("B", updated[1].text)
-        assertEquals("C", updated[2].text)
-
-        // Verify disk content
-        val diskContent = storage.readText("toodle_urgent.md")
-        assertEquals("- [ ] A\n- [ ] B\n- [ ] C\n", diskContent)
+        assertEquals(listOf("a"), items(Priority.URGENT).map { it.text })
+        assertFalse((items(Priority.URGENT).single() as TodoItem.Checkbox).checked)
+        assertEquals(0, app.ledger.state.value.spinCredits)
     }
 
     @Test
-    fun testMoveTodoPriority() {
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_normal.md", "- [ ] Task to elevate\n")
-        storage.writeText("toodle_frog.md", "- [ ] Existing frog\n")
+    fun editsMadeElsewhereSurviveALocalEdit(): Unit = runBlocking {
+        files["toodle_frog.md"] = "- [ ] mine\n"
+        app.toodle.reload()
+        val mine = id(Priority.FROG, "mine")
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
+        // Another device syncs in a change while this one still shows the old list.
+        files["toodle_frog.md"] = "# Synced heading\n\n- [ ] theirs\n- [ ] mine\n"
+        app.toodle.toggle(Priority.FROG, mine).getOrThrow()
 
-        val normalTask = repo.todosByPriority.value[Priority.NORMAL]!![0]
-
-        // Move normal task to Frog priority
-        repo.moveTodoPriority(Priority.NORMAL, Priority.FROG, normalTask.id)
-
-        // Normal list should be empty
-        assertEquals(0, repo.todosByPriority.value[Priority.NORMAL]!!.size)
-        // Frog list should have both tasks
-        val frogList = repo.todosByPriority.value[Priority.FROG]!!
-        assertEquals(2, frogList.size)
-        assertEquals("Existing frog", frogList[0].text)
-        assertEquals("Task to elevate", frogList[1].text)
-
-        // Verify both files on disk
-        assertEquals("", storage.readText("toodle_normal.md"))
-        assertEquals("- [ ] Existing frog\n- [ ] Task to elevate\n", storage.readText("toodle_frog.md"))
+        assertEquals("# Synced heading\n\n- [ ] theirs\n- [x] mine\n", files["toodle_frog.md"])
     }
 
     @Test
-    fun testParseMarkdownWithNotesAndCheckboxes() {
-        val markdown = """
-            # Urgent Notes
-            Remember to test on phone!
-            - [ ] Task 1
-            - [x] Task 2
-            Closing note here.
-        """.trimIndent()
+    fun editingAnItemThatVanishedFailsAndShowsWhatIsOnDisk(): Unit = runBlocking {
+        files["toodle_frog.md"] = "- [ ] mine\n"
+        app.toodle.reload()
+        val mine = id(Priority.FROG, "mine")
 
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_urgent.md", markdown)
+        files["toodle_frog.md"] = "- [ ] theirs\n"
+        val result = app.toodle.toggle(Priority.FROG, mine)
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
-
-        val items = repo.todosByPriority.value[Priority.URGENT]!!
-        assertEquals(4, items.size)
-
-        // Item 0: Plain text block containing header and note
-        assertTrue(items[0] is TodoItem.Plain)
-        assertEquals("# Urgent Notes\nRemember to test on phone!", (items[0] as TodoItem.Plain).text)
-
-        // Item 1: Unchecked task
-        assertTrue(items[1] is TodoItem.Checkbox)
-        assertEquals("Task 1", (items[1] as TodoItem.Checkbox).text)
-        assertFalse((items[1] as TodoItem.Checkbox).checked)
-
-        // Item 2: Checked task
-        assertTrue(items[2] is TodoItem.Checkbox)
-        assertEquals("Task 2", (items[2] as TodoItem.Checkbox).text)
-        assertTrue((items[2] as TodoItem.Checkbox).checked)
-
-        // Item 3: Plain closing note
-        assertTrue(items[3] is TodoItem.Plain)
-        assertEquals("Closing note here.", (items[3] as TodoItem.Plain).text)
-
-        // Count checks: only checkboxes are counted in done/active counts!
-        val doneCount = repo.todayDoneCounts.value[Priority.URGENT] ?: 0
-        assertEquals(1, doneCount) // only Task 2 is checked
+        assertTrue(result.exceptionOrNull() is ItemGoneException)
+        assertEquals("- [ ] theirs\n", files["toodle_frog.md"])
+        assertEquals(listOf("theirs"), items(Priority.FROG).map { it.text })
     }
 
     @Test
-    fun testUpdatePlainNote() {
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_normal.md", "Original Note\n- [ ] Task")
+    fun itemsKeepTheirIdsAcrossAReload(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] a\nnote\n"
+        app.toodle.reload()
+        val before = items(Priority.URGENT).map { it.id }
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
+        files["toodle_urgent.md"] = "- [ ] new\n- [x] a\nnote\n"
+        app.toodle.reload()
 
-        val items = repo.todosByPriority.value[Priority.NORMAL]!!
-        val plainItem = items[0] as TodoItem.Plain
-
-        repo.updatePlainNote(Priority.NORMAL, plainItem.id, "Updated Note Content")
-
-        val updatedItems = repo.todosByPriority.value[Priority.NORMAL]!!
-        assertEquals("Updated Note Content", updatedItems[0].text)
-
-        val diskContent = storage.readText("toodle_normal.md")
-        assertEquals("Updated Note Content\n- [ ] Task\n", diskContent)
+        assertEquals(before, items(Priority.URGENT).drop(1).map { it.id })
     }
 
     @Test
-    fun testConvertBetweenPlainAndCheckbox() {
-        val storage = MockStorageBackend()
-        storage.writeText("toodle_frog.md", "Notes to turn into task")
+    fun reorderingIsWrittenToDisk(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] A\n- [ ] B\n- [ ] C\n"
+        app.toodle.reload()
 
-        val repo = ToodleRepository(storage)
-        repo.reloadAll()
+        app.toodle.move(Priority.URGENT, id(Priority.URGENT, "C"), MoveDirection.TOP).getOrThrow()
+        app.toodle.move(Priority.URGENT, id(Priority.URGENT, "A"), MoveDirection.DOWN).getOrThrow()
 
-        val items = repo.todosByPriority.value[Priority.FROG]!!
-        val plainId = items[0].id
+        assertEquals("- [ ] C\n- [ ] B\n- [ ] A\n", files["toodle_urgent.md"])
+    }
 
-        // Convert plain note to checkbox
-        repo.convertPlainToCheckbox(Priority.FROG, plainId)
+    @Test
+    fun movingToAnotherPriorityUpdatesBothFiles(): Unit = runBlocking {
+        files["toodle_normal.md"] = "- [ ] Task to elevate\n"
+        files["toodle_frog.md"] = "- [ ] Existing frog\n"
+        app.toodle.reload()
 
-        var currentItems = repo.todosByPriority.value[Priority.FROG]!!
-        assertTrue(currentItems[0] is TodoItem.Checkbox)
-        assertEquals("Notes to turn into task", currentItems[0].text)
-        assertFalse((currentItems[0] as TodoItem.Checkbox).checked)
-        assertEquals("- [ ] Notes to turn into task\n", storage.readText("toodle_frog.md"))
+        app.toodle.moveToPriority(Priority.NORMAL, Priority.FROG, id(Priority.NORMAL, "Task to elevate")).getOrThrow()
 
-        // Convert back to plain note
-        repo.convertCheckboxToPlain(Priority.FROG, plainId)
+        assertEquals("", files["toodle_normal.md"])
+        assertEquals("- [ ] Existing frog\n- [ ] Task to elevate\n", files["toodle_frog.md"])
+    }
 
-        currentItems = repo.todosByPriority.value[Priority.FROG]!!
-        assertTrue(currentItems[0] is TodoItem.Plain)
-        assertEquals("Notes to turn into task", currentItems[0].text)
-        assertEquals("Notes to turn into task\n", storage.readText("toodle_frog.md"))
+    @Test
+    fun aMoveThatCannotRemoveTheOriginalNeverLosesTheItem(): Unit = runBlocking {
+        files["toodle_normal.md"] = "- [ ] Task\n"
+        app.toodle.reload()
+        app.storage.failingWrites += "toodle_normal.md"
+
+        val result = app.toodle.moveToPriority(Priority.NORMAL, Priority.FROG, id(Priority.NORMAL, "Task"))
+
+        assertTrue(result.isFailure)
+        assertEquals("- [ ] Task\n", files["toodle_normal.md"])
+    }
+
+    @Test
+    fun editingATodoCanRenameAndMoveIt(): Unit = runBlocking {
+        files["toodle_normal.md"] = "- [x] old name\n"
+        app.toodle.reload()
+
+        app.toodle.updateTodo(Priority.NORMAL, id(Priority.NORMAL, "old name"), "new\nname", Priority.SNAIL).getOrThrow()
+
+        assertEquals("", files["toodle_normal.md"])
+        assertEquals("- [x] new name\n", files["toodle_snail.md"])
+    }
+
+    @Test
+    fun aSavedNoteIsStoredAsTheItemsItReadsBackAs(): Unit = runBlocking {
+        files["toodle_normal.md"] = "Original Note\n- [ ] Task"
+        app.toodle.reload()
+        val note = id(Priority.NORMAL, "Original Note")
+
+        app.toodle.updateNote(Priority.NORMAL, note, "Updated\n\nSecond paragraph\n- [ ] now a todo").getOrThrow()
+
+        assertEquals("Updated\n\nSecond paragraph\n- [ ] now a todo\n- [ ] Task", files["toodle_normal.md"])
+        assertEquals(4, items(Priority.NORMAL).size)
+        assertEquals(note, items(Priority.NORMAL).first().id)
+
+        app.toodle.updateNote(Priority.NORMAL, note, "   ").getOrThrow()
+        assertEquals("\nSecond paragraph\n- [ ] now a todo\n- [ ] Task", files["toodle_normal.md"])
+    }
+
+    @Test
+    fun convertingTurnsEachNoteLineIntoATodoAndBack(): Unit = runBlocking {
+        files["toodle_frog.md"] = "first\nsecond\n"
+        app.toodle.reload()
+
+        app.toodle.convert(Priority.FROG, items(Priority.FROG).single().id).getOrThrow()
+        assertEquals("- [ ] first\n- [ ] second\n", files["toodle_frog.md"])
+
+        app.toodle.convert(Priority.FROG, id(Priority.FROG, "first")).getOrThrow()
+        assertEquals("first\n- [ ] second\n", files["toodle_frog.md"])
+    }
+
+    @Test
+    fun aDeletedItemCanBePutBackWhereItWas(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] A\n- [ ] B\n- [ ] C\n"
+        app.toodle.reload()
+
+        val deleted = app.toodle.delete(Priority.URGENT, id(Priority.URGENT, "B")).getOrThrow()
+        assertEquals("- [ ] A\n- [ ] C\n", files["toodle_urgent.md"])
+
+        app.toodle.restore(deleted).getOrThrow()
+        assertEquals("- [ ] A\n- [ ] B\n- [ ] C\n", files["toodle_urgent.md"])
+    }
+
+    @Test
+    fun aTodoEarnsItsSpinOnlyOnce(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] big one\n"
+        files["toodle_normal.md"] = "- [ ] small one\n"
+        app.toodle.reload()
+        val big = id(Priority.URGENT, "big one")
+
+        assertTrue(app.toodle.toggle(Priority.URGENT, big).getOrThrow().spinEarned)
+        assertFalse(app.toodle.toggle(Priority.URGENT, big).getOrThrow().spinEarned)
+        assertFalse(app.toodle.toggle(Priority.URGENT, big).getOrThrow().spinEarned)
+        assertFalse(app.toodle.toggle(Priority.NORMAL, id(Priority.NORMAL, "small one")).getOrThrow().spinEarned)
+
+        assertEquals(1, app.ledger.state.value.spinCredits)
+        assertEquals(1, app.ledgerStore.saved.spinCredits)
+    }
+
+    @Test
+    fun archivingFilesEachTodoUnderTheDayItWasCompleted(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "# Keep me\n- [ ] done monday\n- [ ] done tuesday\n- [x] done elsewhere\n- [ ] not done\n- [x] \n"
+        files["toodle_done/2026-09-07_urgent.md"] = "- [x] earlier"
+        app.toodle.reload()
+
+        app.clock.date = LocalDate.of(2026, 9, 7)
+        app.toodle.toggle(Priority.URGENT, id(Priority.URGENT, "done monday")).getOrThrow()
+        app.clock.date = LocalDate.of(2026, 9, 8)
+        app.toodle.toggle(Priority.URGENT, id(Priority.URGENT, "done tuesday")).getOrThrow()
+        app.clock.date = LocalDate.of(2026, 9, 9)
+
+        val outcome = app.toodle.archiveCompleted()
+
+        assertEquals(3, outcome.archived)
+        assertEquals(emptyList<String>(), outcome.errors)
+        assertEquals("# Keep me\n- [ ] not done\n", files["toodle_urgent.md"])
+        assertEquals("- [x] earlier\n- [x] done monday\n", files["toodle_done/2026-09-07_urgent.md"])
+        assertEquals("- [x] done tuesday\n", files["toodle_done/2026-09-08_urgent.md"])
+        assertEquals("- [x] done elsewhere\n", files["toodle_done/2026-09-09_urgent.md"])
+        assertNull(files["toodle_done/2026-09-09_frog.md"])
+    }
+
+    @Test
+    fun aTodoThatCouldNotBeArchivedStaysInTheList(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [x] Finish app\n- [ ] Keep this\n"
+        files["toodle_frog.md"] = "- [x] Eat frog\n"
+        app.storage.failingWrites += "toodle_done/2026-09-09_urgent.md"
+        app.toodle.reload()
+
+        val outcome = app.toodle.archiveCompleted()
+
+        assertEquals(1, outcome.archived)
+        assertEquals(1, outcome.errors.size)
+        assertEquals("- [x] Finish app\n- [ ] Keep this\n", files["toodle_urgent.md"])
+        assertEquals("", files["toodle_frog.md"])
+        assertEquals("- [x] Eat frog\n", files["toodle_done/2026-09-09_frog.md"])
+    }
+
+    @Test
+    fun sampleFilesNeverReplaceExistingOnes(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] real\n"
+
+        app.toodle.seedMissing(mapOf(Priority.URGENT to "- [ ] sample\n", Priority.FROG to "- [ ] sample\n")).getOrThrow()
+
+        assertEquals("- [ ] real\n", files["toodle_urgent.md"])
+        assertEquals("- [ ] sample\n", files["toodle_frog.md"])
     }
 }
-

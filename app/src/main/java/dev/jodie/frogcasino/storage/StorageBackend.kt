@@ -1,162 +1,104 @@
 package dev.jodie.frogcasino.storage
 
-import android.content.Context
-import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readText
 
+/** A file that doesn't exist and a file that couldn't be read must never be confused: only the first may be overwritten. */
+sealed interface ReadResult {
+    data object Missing : ReadResult
+    data class Content(val text: String) : ReadResult
+    data class Failed(val cause: Exception) : ReadResult
+}
+
+/**
+ * Blocking file access rooted at one directory. Paths are '/'-separated and relative to that
+ * root. Callers are responsible for staying off the main thread.
+ */
 interface StorageBackend {
-    fun readText(relativePath: String): String?
-    fun writeText(relativePath: String, content: String): Boolean
-    fun appendText(relativePath: String, content: String): Boolean
-    fun exists(relativePath: String): Boolean
-    fun listFiles(relativeDir: String): List<String>
-    fun getDisplayName(): String
+    val displayName: String
+
+    fun read(path: String): ReadResult
+
+    /** Creates the file and any missing parent directories. */
+    fun write(path: String, content: String): Result<Unit>
+
+    /** Names directly inside [dir] ("" for the root). A missing directory is an empty list. */
+    fun list(dir: String): Result<List<String>>
+
+    /** The directory containing this one, or null where that is out of reach. */
+    val parent: StorageBackend?
 }
 
-class FileStorageBackend(private val rootDir: File) : StorageBackend {
-    init {
-        rootDir.mkdirs()
+class FileStorageBackend(private val root: File) : StorageBackend {
+
+    override val displayName: String get() = root.absolutePath
+
+    override val parent: StorageBackend? get() = root.absoluteFile.parentFile?.let(::FileStorageBackend)
+
+    private fun resolve(path: String): Path = root.toPath().resolve(path)
+
+    override fun read(path: String): ReadResult = try {
+        ReadResult.Content(resolve(path).readText())
+    } catch (e: NoSuchFileException) {
+        ReadResult.Missing
+    } catch (e: IOException) {
+        ReadResult.Failed(e)
+    } catch (e: SecurityException) {
+        ReadResult.Failed(e)
     }
 
-    private fun resolveFile(relativePath: String): File {
-        return if (relativePath.startsWith("../")) {
-            File(rootDir.parentFile ?: rootDir, relativePath.removePrefix("../"))
-        } else {
-            File(rootDir, relativePath)
-        }
-    }
-
-    override fun readText(relativePath: String): String? {
-        val file = resolveFile(relativePath)
-        return if (file.exists() && file.isFile) {
-            try {
-                file.readText()
-            } catch (e: Exception) {
-                null
+    // Not androidx AtomicFile: its finishWrite() only logs when the final rename fails, so a
+    // write that never landed would be reported as a success.
+    override fun write(path: String, content: String): Result<Unit> {
+        val target = resolve(path)
+        val temp = target.resolveSibling(".${target.name}.tmp")
+        return try {
+            Files.createDirectories(target.parent)
+            FileChannel.open(
+                temp,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+            ).use { channel ->
+                val bytes = ByteBuffer.wrap(content.toByteArray())
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
             }
-        } else {
-            null
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)
+            Result.success(Unit)
+        } catch (e: IOException) {
+            runCatching { Files.deleteIfExists(temp) }
+            Result.failure(e)
+        } catch (e: SecurityException) {
+            Result.failure(e)
         }
     }
 
-    override fun writeText(relativePath: String, content: String): Boolean {
-        val file = resolveFile(relativePath)
-        return try {
-            file.parentFile?.mkdirs()
-            file.writeText(content)
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
+    override fun list(dir: String): Result<List<String>> = try {
+        Result.success(resolve(dir).listDirectoryEntries().map { it.name })
+    } catch (e: NoSuchFileException) {
+        Result.success(emptyList())
+    } catch (e: IOException) {
+        Result.failure(e)
+    } catch (e: SecurityException) {
+        Result.failure(e)
     }
-
-    override fun appendText(relativePath: String, content: String): Boolean {
-        val file = resolveFile(relativePath)
-        return try {
-            file.parentFile?.mkdirs()
-            file.appendText(content)
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
-    }
-
-    override fun exists(relativePath: String): Boolean {
-        return resolveFile(relativePath).exists()
-    }
-
-    override fun listFiles(relativeDir: String): List<String> {
-        val dir = resolveFile(relativeDir)
-        if (!dir.exists() || !dir.isDirectory) return emptyList()
-        return dir.list()?.toList() ?: emptyList()
-    }
-
-    override fun getDisplayName(): String = rootDir.absolutePath
 }
 
-class SafStorageBackend(
-    private val context: Context,
-    private val treeUri: Uri
-) : StorageBackend {
-
-    private val rootDoc: DocumentFile?
-        get() = DocumentFile.fromTreeUri(context, treeUri)
-
-    private fun findOrCreateFile(relativePath: String, createIfMissing: Boolean): DocumentFile? {
-        val root = rootDoc ?: return null
-        val parts = relativePath.split("/").filter { it.isNotEmpty() && it != "." }
-        if (parts.isEmpty()) return null
-
-        var currentDir = root
-        for (i in 0 until parts.size - 1) {
-            val part = parts[i]
-            var subDir = currentDir.findFile(part)
-            if (subDir == null) {
-                if (!createIfMissing) return null
-                subDir = currentDir.createDirectory(part) ?: return null
-            }
-            currentDir = subDir
-        }
-
-        val fileName = parts.last()
-        var targetFile = currentDir.findFile(fileName)
-        if (targetFile == null && createIfMissing) {
-            val mimeType = if (fileName.endsWith(".md")) "text/markdown" else "text/plain"
-            targetFile = currentDir.createFile(mimeType, fileName)
-        }
-        return targetFile
-    }
-
-    override fun readText(relativePath: String): String? {
-        val file = findOrCreateFile(relativePath, createIfMissing = false) ?: return null
-        return try {
-            context.contentResolver.openInputStream(file.uri)?.use { stream ->
-                stream.bufferedReader().readText()
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    override fun writeText(relativePath: String, content: String): Boolean {
-        val file = findOrCreateFile(relativePath, createIfMissing = true) ?: return false
-        return try {
-            context.contentResolver.openOutputStream(file.uri, "wt")?.use { stream ->
-                stream.bufferedWriter().use { writer ->
-                    writer.write(content)
-                }
-            }
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
-    }
-
-    override fun appendText(relativePath: String, content: String): Boolean {
-        val existing = readText(relativePath) ?: ""
-        return writeText(relativePath, existing + content)
-    }
-
-    override fun exists(relativePath: String): Boolean {
-        return findOrCreateFile(relativePath, createIfMissing = false)?.exists() == true
-    }
-
-    override fun listFiles(relativeDir: String): List<String> {
-        val root = rootDoc ?: return emptyList()
-        val parts = relativeDir.split("/").filter { it.isNotEmpty() && it != "." }
-        var currentDir = root
-        for (part in parts) {
-            currentDir = currentDir.findFile(part) ?: return emptyList()
-        }
-        return currentDir.listFiles().mapNotNull { it.name }
-    }
-
-    override fun getDisplayName(): String {
-        return rootDoc?.name ?: treeUri.toString()
-    }
+/** Stands in for a location that is configured but can't be used, so nothing is read as "empty". */
+class UnavailableStorageBackend(override val displayName: String, private val reason: String) : StorageBackend {
+    override val parent: StorageBackend? get() = null
+    override fun read(path: String): ReadResult = ReadResult.Failed(IOException(reason))
+    override fun write(path: String, content: String): Result<Unit> = Result.failure(IOException(reason))
+    override fun list(dir: String): Result<List<String>> = Result.failure(IOException(reason))
 }

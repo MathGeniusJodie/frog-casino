@@ -1,6 +1,11 @@
 package dev.jodie.frogcasino.ui.screens
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -12,34 +17,81 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jodie.frogcasino.model.Priority
-import dev.jodie.frogcasino.storage.StorageBackend
-import dev.jodie.frogcasino.storage.StorageManager
+import dev.jodie.frogcasino.repository.DoneArchive
+import dev.jodie.frogcasino.repository.PointsLocation
+import dev.jodie.frogcasino.repository.PointsState
+import dev.jodie.frogcasino.repository.TwirlRepository
+import dev.jodie.frogcasino.storage.StorageConfig
+import dev.jodie.frogcasino.ui.FrogCasinoViewModel
+
+private enum class FileStatus(val label: String) {
+    FOUND("Found"),
+    FOUND_IN_PARENT("In parent folder"),
+    MISSING("Missing"),
+    UNKNOWN("Unknown"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    storageManager: StorageManager,
-    onStorageChanged: () -> Unit,
+    viewModel: FrogCasinoViewModel,
     modifier: Modifier = Modifier
 ) {
-    val currentBackend by storageManager.currentBackend.collectAsState()
-    var customPathInput by remember { mutableStateOf(storageManager.getCustomPath() ?: "") }
-    var snackbarMessage by remember { mutableStateOf<String?>(null) }
-    val snackbarHostState = remember { SnackbarHostState() }
+    val storage by viewModel.storage.collectAsStateWithLifecycle()
+    val rootFiles by viewModel.rootFiles.collectAsStateWithLifecycle()
+    val points by viewModel.points.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
-    // SAF folder picker launcher
+    var customPathInput by remember {
+        mutableStateOf((storage.config as? StorageConfig.CustomPath)?.path.orEmpty())
+    }
+
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
-        if (uri != null) {
-            storageManager.setSafUri(uri)
-            onStorageChanged()
-            snackbarMessage = "Folder selected: ${uri.lastPathSegment}"
+        if (uri != null) viewModel.useSafFolder(uri)
+    }
+
+    // Before Android 11 a direct path needs the classic storage permission.
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.useCustomPath(customPathInput.trim())
+        } else {
+            viewModel.notify("Storage permission is needed to use a direct file path")
         }
+    }
+
+    fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        val appSettings = Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.fromParts("package", context.packageName, null)
+        )
+        try {
+            context.startActivity(appSettings)
+        } catch (e: ActivityNotFoundException) {
+            // Some devices only offer the list of all apps.
+            context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+        viewModel.notify("Allow access to all files, then tap Set again")
+    }
+
+    fun fileStatus(name: String): FileStatus = when (rootFiles?.contains(name)) {
+        true -> FileStatus.FOUND
+        false -> FileStatus.MISSING
+        null -> FileStatus.UNKNOWN
     }
 
     Scaffold(
@@ -49,8 +101,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text("Settings", fontWeight = FontWeight.Bold) }
             )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -73,22 +124,20 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .padding(16.dp)
                     ) {
-                        Text(
-                            text = "FILE STORAGE BACKING",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        SectionLabel("FILE STORAGE BACKING")
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = currentBackend.getDisplayName(),
+                            text = storage.backend.displayName,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Storage type: ${storageManager.getStorageType().uppercase()}",
+                            text = "Storage type: " + when (storage.config) {
+                                StorageConfig.Internal -> "internal app storage"
+                                is StorageConfig.Saf -> "picked folder"
+                                is StorageConfig.CustomPath -> "direct file path"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -98,206 +147,206 @@ fun SettingsScreen(
 
             // Storage Options
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                SettingsCard {
+                    Text(
+                        text = "Choose Storage Location",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Text(
+                        text = "Select your synced vault directory (e.g. RemoteVault or ✅ Toodle folder). " +
+                                "Files are re-read whenever you return to the app and before every change.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Button(
+                        onClick = { openDocumentTreeLauncher.launch(null) },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Choose Storage Location",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Select your synced vault directory (e.g. RemoteVault or ✅ Toodle folder) to sync markdown files in real time.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Icon(Icons.Default.FolderOpen, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Pick Folder")
+                    }
+                    Text(
+                        text = "A picked folder can't reach frogpoints.md in its parent folder. " +
+                                "If your points live one level up, use a direct file path instead.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
-                        // Button 1: SAF Picker
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    Text(
+                        text = "Or Enter Direct File Path:",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customPathInput,
+                            onValueChange = { customPathInput = it },
+                            placeholder = { Text("/sdcard/Documents/RemoteVault/✅ Toodle") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Button(
-                            onClick = { openDocumentTreeLauncher.launch(null) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Pick Folder via Android SAF")
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                        // Custom Path Input
-                        Text(
-                            text = "Or Enter Direct File Path:",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = customPathInput,
-                                onValueChange = { customPathInput = it },
-                                placeholder = { Text("/sdcard/Documents/RemoteVault/✅ Toodle") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(
-                                onClick = {
-                                    if (customPathInput.isNotBlank()) {
-                                        storageManager.setCustomPath(customPathInput.trim())
-                                        onStorageChanged()
-                                        snackbarMessage = "Custom path saved"
-                                    }
-                                },
-                                enabled = customPathInput.isNotBlank()
-                            ) {
-                                Text("Set")
-                            }
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                        // Reset to App Internal Storage
-                        OutlinedButton(
                             onClick = {
-                                storageManager.resetToInternal()
-                                onStorageChanged()
-                                snackbarMessage = "Reset to internal app storage"
+                                if (viewModel.hasAllFilesAccess()) {
+                                    viewModel.useCustomPath(customPathInput.trim())
+                                } else {
+                                    requestAllFilesAccess()
+                                }
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            enabled = customPathInput.isNotBlank()
                         ) {
-                            Icon(Icons.Default.Restore, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Use Internal App Storage")
+                            Text("Set")
                         }
+                    }
+                    Text(
+                        text = "Needs permission to access all files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    OutlinedButton(
+                        onClick = { viewModel.useInternalStorage() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Restore, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Use Internal App Storage")
                     }
                 }
             }
 
             // File Backing Status Card
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
+                SettingsCard(spacing = 0.dp) {
+                    SectionLabel("BACKING FILES STATUS")
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (rootFiles == null) {
                         Text(
-                            text = "BACKING FILES STATUS",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Priority.entries.forEach { priority ->
-                            FileStatusRow(
-                                fileName = priority.fileName,
-                                exists = currentBackend.exists(priority.fileName),
-                                label = "${priority.emoji} ${priority.displayName} todos"
-                            )
-                        }
-
-                        FileStatusRow(
-                            fileName = "toodle_done/",
-                            exists = currentBackend.exists("toodle_done") || currentBackend.listFiles("toodle_done").isNotEmpty(),
-                            label = "Completed archive folder"
-                        )
-
-                        FileStatusRow(
-                            fileName = "frogpoints.md",
-                            exists = currentBackend.exists("frogpoints.md") || currentBackend.exists("../frogpoints.md"),
-                            label = "Prize wheel total points"
+                            text = "The storage location couldn't be listed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
+
+                    Priority.entries.forEach { priority ->
+                        FileStatusRow(
+                            fileName = priority.fileName,
+                            status = fileStatus(priority.fileName),
+                            label = "${priority.emoji} ${priority.displayName} todos"
+                        )
+                    }
+
+                    FileStatusRow(
+                        fileName = "${DoneArchive.DIRECTORY}/",
+                        status = fileStatus(DoneArchive.DIRECTORY),
+                        label = "Completed archive folder"
+                    )
+
+                    val pointsInParent = (points as? PointsState.Loaded)?.location == PointsLocation.PARENT ||
+                            (points as? PointsState.Unreadable)?.location == PointsLocation.PARENT
+                    FileStatusRow(
+                        fileName = TwirlRepository.FILE_NAME,
+                        status = if (pointsInParent) FileStatus.FOUND_IN_PARENT else fileStatus(TwirlRepository.FILE_NAME),
+                        label = "Prize wheel total points"
+                    )
                 }
             }
 
             // Sample Data & Utilities
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                SettingsCard(spacing = 8.dp) {
+                    Text(
+                        text = "Actions",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                    Button(
+                        onClick = { viewModel.createSampleFiles() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Actions",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Icon(Icons.Default.AddCircleOutline, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Initialize Sample Files")
+                    }
 
-                        Button(
-                            onClick = {
-                                createSampleFiles(currentBackend)
-                                onStorageChanged()
-                                snackbarMessage = "Sample files created!"
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.AddCircleOutline, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Initialize Sample Files")
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                onStorageChanged()
-                                snackbarMessage = "Reloaded all files from disk"
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Reload All Files")
-                        }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.reloadAll()
+                            viewModel.notify("Reloaded all files from disk")
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Reload All Files")
                     }
                 }
             }
         }
     }
+}
 
-    LaunchedEffect(snackbarMessage) {
-        snackbarMessage?.let {
-            snackbarHostState.showSnackbar(it)
-            snackbarMessage = null
-        }
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun SettingsCard(
+    spacing: androidx.compose.ui.unit.Dp = 12.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            content = content
+        )
     }
 }
 
 @Composable
-fun FileStatusRow(
+private fun FileStatusRow(
     fileName: String,
-    exists: Boolean,
+    status: FileStatus,
     label: String
 ) {
+    val isPresent = status == FileStatus.FOUND || status == FileStatus.FOUND_IN_PARENT
+    val tint = if (isPresent) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -308,7 +357,7 @@ fun FileStatusRow(
         Column {
             Text(
                 text = fileName,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp
             )
@@ -319,66 +368,19 @@ fun FileStatusRow(
             )
         }
 
-        if (exists) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = "Found",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Synced",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 12.sp
-                )
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = "Not found",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Missing",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    fontSize = 12.sp
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = if (isPresent) Icons.Default.CheckCircle else Icons.Default.Info,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = status.label,
+                color = tint,
+                fontSize = 12.sp
+            )
         }
-    }
-}
-
-fun createSampleFiles(backend: StorageBackend) {
-    if (!backend.exists("toodle_urgent.md")) {
-        backend.writeText(
-            "toodle_urgent.md",
-            "- [ ] test frog casino on android\n- [ ] stretch\n- [ ] backup work computer\n"
-        )
-    }
-    if (!backend.exists("toodle_frog.md")) {
-        backend.writeText(
-            "toodle_frog.md",
-            "- [ ] deep work session\n- [ ] write song lyrics\n"
-        )
-    }
-    if (!backend.exists("toodle_normal.md")) {
-        backend.writeText(
-            "toodle_normal.md",
-            "- [ ] water plants\n- [ ] grocery shopping\n- [ ] clean desk\n"
-        )
-    }
-    if (!backend.exists("toodle_snail.md")) {
-        backend.writeText(
-            "toodle_snail.md",
-            "- [ ] reorganize bookshelf\n- [ ] sort old bookmarks\n"
-        )
-    }
-    if (!backend.exists("frogpoints.md")) {
-        backend.writeText("frogpoints.md", "42\n")
     }
 }
