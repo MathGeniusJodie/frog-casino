@@ -2,7 +2,7 @@ package dev.jodie.frogcasino.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +22,9 @@ import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoItem
 import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
+
+// The add button's 56dp plus its 16dp margin above and below, so the last row can scroll clear of it.
+private val FAB_CLEARANCE = 88.dp
 
 private val EditingSaver = Saver<ItemId?, String>(save = { it?.value }, restore = ::ItemId)
 
@@ -52,10 +55,10 @@ fun ToodleScreen(viewModel: FrogCasinoViewModel, priority: Priority, onAdd: () -
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = FAB_CLEARANCE)
                 ) {
-                    items(document.items, key = { it.id.value }) { item ->
+                    itemsIndexed(document.items, key = { _, item -> item.id.value }) { index, item ->
+                        if (index > 0) HorizontalDivider()
                         val canMoveUp = document.canMove(item.id, MoveDirection.UP)
                         val canMoveDown = document.canMove(item.id, MoveDirection.DOWN)
                         when (item) {
@@ -72,6 +75,7 @@ fun ToodleScreen(viewModel: FrogCasinoViewModel, priority: Priority, onAdd: () -
                                 onAction = { viewModel.onItemAction(priority, item.id, it) }
                             )
                             is TodoItem.Note -> NoteCard(
+                                priority = priority,
                                 item = item,
                                 canMoveUp = canMoveUp,
                                 canMoveDown = canMoveDown,

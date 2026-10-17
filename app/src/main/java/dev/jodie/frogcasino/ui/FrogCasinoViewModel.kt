@@ -44,6 +44,7 @@ import java.time.LocalDate
 
 sealed interface ItemAction {
     data class Move(val direction: MoveDirection) : ItemAction
+    data class ChangePriority(val priority: Priority) : ItemAction
 
     data object Convert : ItemAction
     data object Delete : ItemAction
@@ -179,6 +180,10 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     fun onItemAction(priority: Priority, id: ItemId, action: ItemAction) = launchReporting {
         when (action) {
             is ItemAction.Move -> toodle.move(priority, id, action.direction)
+            is ItemAction.ChangePriority -> {
+                toodle.changePriority(priority, id, action.priority)
+                notify("Moved to ${action.priority.emoji} ${action.priority.displayName}")
+            }
             ItemAction.Convert -> toodle.convert(priority, id)
             ItemAction.Delete -> {
                 val deleted = toodle.delete(priority, id)

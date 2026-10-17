@@ -75,6 +75,8 @@ class ToodleRepository(
         }
 
         fun transfer(from: Priority, to: Priority, id: ItemId) {
+            // Otherwise the item would be found already there and then removed from its only copy.
+            if (from == to) return
             val moving = read(from).subtree(id) ?: throw ItemGoneException()
             // Destination first: if the second write fails the item exists twice rather than nowhere.
             // Trying again then finds it already there, and only finishes the job.
@@ -127,7 +129,7 @@ class ToodleRepository(
             val checkbox = document.find(id) as? TodoItem.Checkbox ?: return@edit null
             document.replace(id, listOf(checkbox.withText(newText)))
         }
-        if (newPriority != priority) transfer(priority, newPriority, id)
+        transfer(priority, newPriority, id)
     }
 
     suspend fun updateNote(priority: Priority, id: ItemId, newText: String): Unit = locked {
@@ -145,6 +147,10 @@ class ToodleRepository(
             // A todo with no text has nothing to become a note of.
             if (replacement.isEmpty()) document else document.replace(id, replacement)
         }
+    }
+
+    suspend fun changePriority(priority: Priority, id: ItemId, newPriority: Priority): Unit = locked {
+        transfer(priority, newPriority, id)
     }
 
     suspend fun move(priority: Priority, id: ItemId, direction: MoveDirection): Unit = locked {

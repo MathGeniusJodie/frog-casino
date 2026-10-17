@@ -139,6 +139,28 @@ class ToodleRepositoryTest {
     }
 
     @Test
+    fun changingPriorityTakesNotesAndSubTasksAlong(): Unit = runBlocking {
+        files["toodle_normal.md"] = "A note\n- [ ] Parent\n  - [ ] Child\n- [ ] Stays\n"
+        app.toodle.reload()
+
+        app.toodle.changePriority(Priority.NORMAL, id(Priority.NORMAL, "A note"), Priority.SNAIL)
+        app.toodle.changePriority(Priority.NORMAL, id(Priority.NORMAL, "Parent"), Priority.SNAIL)
+
+        assertEquals("- [ ] Stays\n", files["toodle_normal.md"])
+        assertEquals("A note\n- [ ] Parent\n  - [ ] Child\n", files["toodle_snail.md"])
+    }
+
+    @Test
+    fun changingToTheSamePriorityKeepsTheItem(): Unit = runBlocking {
+        files["toodle_frog.md"] = "- [ ] Task\n"
+        app.toodle.reload()
+
+        app.toodle.changePriority(Priority.FROG, id(Priority.FROG, "Task"), Priority.FROG)
+
+        assertEquals("- [ ] Task\n", files["toodle_frog.md"])
+    }
+
+    @Test
     fun aMoveThatCannotRemoveTheOriginalNeverLosesTheItem(): Unit = runBlocking {
         files["toodle_normal.md"] = "- [ ] Task\n"
         app.toodle.reload()
