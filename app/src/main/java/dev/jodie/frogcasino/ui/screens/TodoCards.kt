@@ -1,6 +1,5 @@
 package dev.jodie.frogcasino.ui.screens
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +15,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,7 +24,9 @@ import dev.jodie.frogcasino.model.TodoItem
 import dev.jodie.frogcasino.ui.ItemAction
 import dev.jodie.frogcasino.ui.theme.color
 
-/** Reorder buttons and the overflow menu shared by todo and note cards. */
+// Three of these sit side by side on every card, so each is as big as leaves the text room.
+private val CONTROL_SIZE = 36.dp
+
 @Composable
 private fun ItemControls(
     canMoveUp: Boolean,
@@ -61,7 +61,7 @@ private fun ItemControls(
 
         IconButton(
             onClick = { menuExpanded = true },
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier.size(CONTROL_SIZE)
         ) {
             Icon(
                 imageVector = Icons.Default.MoreVert,
@@ -89,7 +89,7 @@ private fun ReorderButton(icon: ImageVector, description: String, enabled: Boole
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(28.dp)
+        modifier = Modifier.size(CONTROL_SIZE)
     ) {
         Icon(
             imageVector = icon,
@@ -102,102 +102,65 @@ private fun ReorderButton(icon: ImageVector, description: String, enabled: Boole
 
 private val INDENT_PER_COLUMN = 6.dp
 private val MAX_INDENT = 96.dp
-private const val TAB_COLUMNS = 4
-
-private fun indentWidth(indent: String): Dp =
-    (INDENT_PER_COLUMN * indent.sumOf { if (it == '\t') TAB_COLUMNS else 1 }).coerceAtMost(MAX_INDENT)
 
 @Composable
 fun TodoCard(
     priority: Priority,
     item: TodoItem.Checkbox,
-    isHighlighted: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
 ) {
-    val containerColor = if (isHighlighted) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-
-    val borderModifier = if (isHighlighted) {
-        Modifier.border(2.dp, priority.color, RoundedCornerShape(12.dp))
-    } else {
-        Modifier
-    }
-
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(borderModifier),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted) 3.dp else 1.dp)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (isHighlighted) {
-                Surface(
-                    color = priority.color,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "🎲 FOCUSED TASK",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(modifier = Modifier.width((INDENT_PER_COLUMN * item.depth).coerceAtMost(MAX_INDENT)))
+            Checkbox(
+                checked = item.checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = priority.color
+                )
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = item.text,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
+                    color = if (item.checked) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                ),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Sub-tasks are indented in the file; show them stepped in the same way.
-                Spacer(modifier = Modifier.width(indentWidth(item.indent)))
-                Checkbox(
-                    checked = item.checked,
-                    onCheckedChange = onCheckedChange,
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = priority.color
-                    )
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = item.text,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
-                        color = if (item.checked) {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onCheckedChange(!item.checked) },
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis
-                )
+                    .weight(1f)
+                    .clickable { onCheckedChange(!item.checked) },
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
 
-                ItemControls(
-                    canMoveUp = canMoveUp,
-                    canMoveDown = canMoveDown,
-                    convertLabel = "Convert to Note",
-                    convertIcon = Icons.AutoMirrored.Filled.StickyNote2,
-                    editLabel = "Edit Task",
-                    deleteLabel = "Delete",
-                    onEdit = onEdit,
-                    onAction = onAction,
-                )
-            }
+            ItemControls(
+                canMoveUp = canMoveUp,
+                canMoveDown = canMoveDown,
+                convertLabel = "Convert to Note",
+                convertIcon = Icons.AutoMirrored.Filled.StickyNote2,
+                editLabel = "Edit Task",
+                deleteLabel = "Delete",
+                onEdit = onEdit,
+                onAction = onAction,
+            )
         }
     }
 }

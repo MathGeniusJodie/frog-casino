@@ -4,10 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * The spins earned on this device and not yet spent. The count starts at [initial], and every
- * change to it is handed to [save] to keep for the next launch.
- */
 class SpinCredits(initial: Int, private val save: (Int) -> Unit) {
     private val _state = MutableStateFlow(initial.coerceAtLeast(0))
     val state: StateFlow<Int> = _state.asStateFlow()
@@ -21,7 +17,6 @@ class SpinCredits(initial: Int, private val save: (Int) -> Unit) {
     @Synchronized
     fun earn() = set(_state.value + 1)
 
-    /** False if there was no spin to spend. */
     @Synchronized
     fun consume(): Boolean {
         val available = _state.value > 0

@@ -13,12 +13,6 @@ import kotlin.io.path.writeText
 
 fun Throwable.describe(): String = message ?: javaClass.simpleName
 
-/**
- * Blocking file access rooted at one directory. Paths are '/'-separated and relative to that
- * root. Callers are responsible for staying off the main thread.
- *
- * Every failure is an [IOException].
- */
 interface StorageBackend {
     /**
      * Null if there is no such file. A file that doesn't exist and a file that couldn't be read
@@ -28,7 +22,6 @@ interface StorageBackend {
     @Throws(IOException::class)
     fun read(path: String): String?
 
-    /** Creates the file and any missing parent directories. */
     @Throws(IOException::class)
     fun write(path: String, content: String)
 }
@@ -37,10 +30,6 @@ class FileStorageBackend(private val root: File) : StorageBackend {
 
     private fun resolve(path: String): Path = root.toPath().resolve(path)
 
-    /**
-     * Fails with a message that says which file it was. Being refused access is a failure like
-     * any other.
-     */
     private inline fun <T> accessing(verb: String, path: String, block: () -> T): T = try {
         block()
     } catch (e: IOException) {
@@ -59,7 +48,7 @@ class FileStorageBackend(private val root: File) : StorageBackend {
 
     // Not androidx AtomicFile: its finishWrite() only logs when the final rename fails, so a
     // write that never landed would be reported as a success.
-    override fun write(path: String, content: String) = accessing("save", path) {
+    override fun write(path: String, content: String): Unit = accessing("save", path) {
         val target = resolve(path)
         val temp = target.resolveSibling(".${target.name}.tmp")
         try {
@@ -75,7 +64,6 @@ class FileStorageBackend(private val root: File) : StorageBackend {
                 ),
             )
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)
-            Unit
         } catch (e: IOException) {
             runCatching { Files.deleteIfExists(temp) }
             throw e

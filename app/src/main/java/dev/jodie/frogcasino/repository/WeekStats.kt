@@ -10,7 +10,6 @@ data class DayStats(val date: LocalDate, val completed: CompletedByPriority) {
     val total: Int get() = completed.values.sumOf { it.size }
 }
 
-/** Seven consecutive days starting on a Sunday. */
 data class WeekStats(val days: List<DayStats>) {
     init {
         require(days.size == 7 && days.first().date.dayOfWeek == DayOfWeek.SUNDAY)
@@ -22,7 +21,6 @@ data class WeekStats(val days: List<DayStats>) {
     val busiestDayTotal: Int get() = days.maxOf { it.total }
 
     companion object {
-        /** The dates of the week [offset] weeks away from the one containing [today]. */
         fun datesOf(today: LocalDate, offset: Long): List<LocalDate> {
             val sunday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)).plusWeeks(offset)
             return (0L..6L).map(sunday::plusDays)

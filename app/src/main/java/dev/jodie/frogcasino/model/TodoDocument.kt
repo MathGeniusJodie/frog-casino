@@ -11,14 +11,9 @@ value class ItemId(val value: String) {
 
 enum class MoveDirection { UP, DOWN }
 
-/**
- * A piece of a todo file, holding its lines exactly as they are in the file. Whatever is shown of
- * a piece is read off those lines, so one that isn't edited is written back unchanged.
- */
 sealed interface Block {
     val lines: List<String>
 
-    /** A line of nothing but whitespace. It keeps items apart and is not an item itself. */
     data class Blank(val line: String) : Block {
         init {
             require(line.isBlank() && '\n' !in line)
@@ -28,7 +23,6 @@ sealed interface Block {
     }
 
     companion object {
-        /** The pieces that a file with these lines is made of. */
         fun parse(lines: List<String>): List<Block> = buildList {
             val note = mutableListOf<String>()
 
@@ -67,6 +61,8 @@ sealed interface TodoItem : Block {
         private val match = requireNotNull(LINE.matchEntire(line)) { "Not a checkbox line: $line" }
 
         val indent: String get() = match.groupValues[INDENT]
+
+        val depth: Int get() = indent.sumOf { if (it == '\t') TAB_COLUMNS else 1 }
         val checked: Boolean get() = match.groupValues[MARK] != " "
         override val text: String get() = match.groupValues[TEXT]
         override val lines: List<String> get() = listOf(line)
@@ -88,22 +84,23 @@ sealed interface TodoItem : Block {
             private const val INDENT = 1
             private const val MARK = 2
             private const val TEXT = 3
+            private const val TAB_COLUMNS = 4
             private val LINE_BREAKS = Regex("""\s*\R\s*""")
 
             /** A todo is one line in its file, so line breaks in typed or pasted text are folded into spaces. */
             private fun String.onOneLine(): String = trim().replace(LINE_BREAKS, " ")
 
-            fun parse(line: String): Checkbox? = if (LINE.matches(line)) Checkbox(line) else null
+            fun matches(line: String): Boolean = LINE.matches(line)
 
-            /** An unchecked todo saying [text]. */
+            fun parse(line: String): Checkbox? = if (matches(line)) Checkbox(line) else null
+
             fun of(text: String): Checkbox = Checkbox("- [ ] ${text.onOneLine()}")
         }
     }
 
-    /** A run of consecutive lines that are neither blank nor checkboxes. */
     data class Note(override val lines: List<String>, override val id: ItemId = ItemId.random()) : TodoItem {
         init {
-            require(lines.isNotEmpty() && lines.none { it.isBlank() || '\n' in it || Checkbox.parse(it) != null }) {
+            require(lines.isNotEmpty() && lines.none { it.isBlank() || '\n' in it || Checkbox.matches(it) }) {
                 "A note can't contain blank lines or checkbox lines"
             }
         }
@@ -114,63 +111,82 @@ sealed interface TodoItem : Block {
     }
 
     companion object {
-        /**
-         * Splits typed text into the pieces it would be read back as from a file, so what is held
-         * in memory always matches what a reload would produce. Blank lines around it are dropped.
-         */
         fun fromUserText(text: String): List<Block> =
             Block.parse(text.lines()).dropWhile { it is Block.Blank }.dropLastWhile { it is Block.Blank }
     }
 }
 
-/**
- * One todo file. `parse(text).serialize() == text` for every input, and an edit rewrites only
- * the lines of the item it is about.
- */
 @ConsistentCopyVisibility
 data class TodoDocument private constructor(private val blocks: List<Block>) {
     val items: List<TodoItem> = blocks.filterIsInstance<TodoItem>()
+
+    // Lazy: most documents, such as those only read for the done archive, are never restructured.
+    private val parents: List<Int?> by lazy {
+        buildList {
+            var enclosing = emptyList<Int>()
+            blocks.forEachIndexed { position, block ->
+                val depth = (block as? TodoItem.Checkbox)?.depth
+                enclosing = if (depth == null) emptyList() else enclosing.dropLastWhile { (blocks[it] as TodoItem.Checkbox).depth >= depth }
+                add(enclosing.lastOrNull())
+                if (depth != null) enclosing = enclosing + position
+            }
+        }
+    }
+
+    /** A checked todo with an unchecked sub-task isn't among them. */
+    val completed: List<TodoItem.Checkbox>
+        get() = blocks.indices.mapNotNull { position ->
+            (blocks[position] as? TodoItem.Checkbox)?.takeIf { span(position).all { (blocks[it] as TodoItem.Checkbox).checked } }
+        }
 
     fun serialize(): String = blocks.flatMap { it.lines }.joinToString("\n")
 
     fun find(id: ItemId): TodoItem? = items.find { it.id == id }
 
-    /** Where the item is in the file, for [insert] to put it back there. Null if it isn't here. */
     fun positionOf(id: ItemId): Int? = blocks.indexOfFirst { it is TodoItem && it.id == id }.takeIf { it != -1 }
 
-    /** Adds [pieces] after the last item, ahead of any blank lines the file ends with. */
     fun add(pieces: List<Block>): TodoDocument = splice(blocks.indexOfLast { it is TodoItem } + 1, removed = 0, pieces)
 
-    /** Puts [item] at a position that [positionOf] gave, or as near to it as the file now allows. */
-    fun insert(position: Int, item: TodoItem): TodoDocument = splice(position.coerceIn(0, blocks.size), removed = 0, listOf(item))
+    fun subtree(id: ItemId): List<TodoItem>? = positionOf(id)?.let { blocks.slice(span(it)).filterIsInstance<TodoItem>() }
 
-    /**
-     * Puts [replacement] (possibly nothing) where the item is. Its first item takes over the id,
-     * so the UI stays put. Null if the item isn't here.
-     */
+    fun insert(position: Int, items: List<TodoItem>): TodoDocument = splice(position.coerceIn(0, blocks.size), removed = 0, items)
+
+    /** The first item of [replacement] takes over the id, so the UI stays put. */
     fun replace(id: ItemId, replacement: List<Block>): TodoDocument? {
         val position = positionOf(id) ?: return null
         val heir = replacement.firstNotNullOfOrNull { it as? TodoItem }
         return splice(position, removed = 1, replacement.map { if (heir != null && it === heir) heir.withId(id) else it })
     }
 
-    fun remove(id: ItemId): TodoDocument? = replace(id, emptyList())
+    fun remove(id: ItemId): TodoDocument? = positionOf(id)?.let { splice(it, removed = span(it).count(), emptyList()) }
 
-    /** Null if the item isn't here; unchanged if it is already at that end. */
+    fun canMove(id: ItemId, direction: MoveDirection): Boolean = positionOf(id)?.let { sibling(it, direction) } != null
+
     fun move(id: ItemId, direction: MoveDirection): TodoDocument? {
-        val index = items.indexOfFirst { it.id == id }
-        if (index == -1) return null
-        val target = when (direction) {
-            MoveDirection.UP -> index - 1
-            MoveDirection.DOWN -> index + 1
-        }
-        if (target !in items.indices) return this
+        val position = positionOf(id) ?: return null
+        val sibling = sibling(position, direction) ?: return this
         // Blank lines stay where they are: the item is taken out and put down beside the item
         // whose place it takes.
-        val item = items[index]
-        val others = blocks - item
-        val position = others.indexOf(items[target]) + if (target > index) 1 else 0
-        return withBlocks(others.take(position) + item + others.drop(position))
+        val moving = span(position)
+        val others = blocks.spliced(moving.first, removed = moving.count(), emptyList())
+        val destination = when (direction) {
+            MoveDirection.UP -> sibling
+            MoveDirection.DOWN -> span(sibling).last + 1 - moving.count()
+        }
+        return withBlocks(others.spliced(destination, removed = 0, blocks.slice(moving)))
+    }
+
+    private fun span(position: Int): IntRange {
+        val end = (position + 1..blocks.lastIndex).firstOrNull { (parents[it] ?: -1) < position } ?: blocks.size
+        return position until end
+    }
+
+    private fun sibling(position: Int, direction: MoveDirection): Int? {
+        val candidates = when (direction) {
+            MoveDirection.UP -> position - 1 downTo 0
+            MoveDirection.DOWN -> span(position).last + 1..blocks.lastIndex
+        }
+        return candidates.firstOrNull { blocks[it] is TodoItem && parents[it] == parents[position] }
     }
 
     /**
@@ -186,7 +202,10 @@ data class TodoDocument private constructor(private val blocks: List<Block>) {
     }
 
     private fun splice(position: Int, removed: Int, pieces: List<Block>): TodoDocument =
-        withBlocks(blocks.take(position) + pieces + blocks.drop(position + removed))
+        withBlocks(blocks.spliced(position, removed, pieces))
+
+    private fun List<Block>.spliced(position: Int, removed: Int, pieces: List<Block>): List<Block> =
+        take(position) + pieces + drop(position + removed)
 
     /** Two notes with nothing between them would be read back as one, so they get a blank line between them. */
     private fun withBlocks(newBlocks: List<Block>): TodoDocument = copy(

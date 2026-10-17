@@ -16,7 +16,6 @@ import java.io.IOException
 
 data class SpinResult(val segment: WheelSegment, val newTotal: Long)
 
-/** The prize wheel's total in `frogpoints.md`, beside the todo files. Everything here fails with an [IOException]. */
 class TwirlRepository(
     private val storage: () -> StorageBackend,
     private val spins: SpinCredits,
@@ -26,19 +25,20 @@ class TwirlRepository(
 
     private val _points = MutableStateFlow<Loadable<Long>>(Loadable.Loading)
 
-    /** [Loadable.Failed] if the file holds no usable total. It is then only overwritten if the user sets a total by hand. */
     val points: StateFlow<Loadable<Long>> = _points.asStateFlow()
 
     /** The backend is fixed for the whole operation, so switching storage location part-way can't split it across two folders. */
     private suspend fun <T> locked(block: (StorageBackend) -> T): T =
         withContext(io) { mutex.withLock { block(storage()) } }
 
-    /** Reads the total from disk and publishes it. A missing file counts as a total of zero. */
+    /** A missing or empty file counts as a total of zero, as it does in cozyui. */
     private fun read(backend: StorageBackend): Loadable<Long> {
         val state = try {
-            when (val text = backend.read(FILE_NAME)) {
-                null -> Loadable.Loaded(0L)
-                else -> text.trim().toLongOrNull()?.let { Loadable.Loaded(it) }
+            val text = backend.read(FILE_NAME).orEmpty().trim()
+            if (text.isEmpty()) {
+                Loadable.Loaded(0L)
+            } else {
+                text.toLongOrNull()?.let { Loadable.Loaded(it) }
                     ?: Loadable.Failed("$FILE_NAME doesn't contain a whole number")
             }
         } catch (e: IOException) {
@@ -54,11 +54,7 @@ class TwirlRepository(
 
     suspend fun reload(): Unit = locked { read(it) }
 
-    /**
-     * Spends one spin credit and adds the segment's points to the total on disk. The total is
-     * re-read first so points earned on another device aren't overwritten. Null if there is no
-     * spin to spend.
-     */
+    /** The total is re-read first so points earned on another device aren't overwritten. */
     suspend fun spin(segment: WheelSegment): SpinResult? = locked { backend ->
         val state = read(backend)
         if (state !is Loadable.Loaded) throw IOException("Can't read the frogpoints total, so nothing was added")
@@ -74,7 +70,6 @@ class TwirlRepository(
         SpinResult(segment, newTotal)
     }
 
-    /** Overwrites the total with a value the user typed. */
     suspend fun setTotal(total: Long): Unit = locked { write(it, total) }
 
     companion object {

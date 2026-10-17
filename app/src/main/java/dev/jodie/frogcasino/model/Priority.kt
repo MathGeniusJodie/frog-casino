@@ -4,7 +4,6 @@ enum class Priority(
     val tag: String,
     val displayName: String,
     val emoji: String,
-    /** Completing a todo of this priority earns one spin of the prize wheel. */
     val earnsSpin: Boolean,
 ) {
     URGENT("urgent", "Urgent", "🚨", earnsSpin = true),

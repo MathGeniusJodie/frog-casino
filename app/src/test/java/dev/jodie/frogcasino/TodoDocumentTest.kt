@@ -153,10 +153,10 @@ class TodoDocumentTest {
         val document = TodoDocument.parse("- [ ] A\n\n- [ ] B\n\n- [ ] C\n")
         val b = document.items[1]
 
-        val restored = document.remove(b.id)!!.insert(document.positionOf(b.id)!!, b)
+        val restored = document.remove(b.id)!!.insert(document.positionOf(b.id)!!, listOf(b))
 
         assertEquals(document, restored)
-        assertEquals("- [ ] A\n- [ ] B", TodoDocument.parse("- [ ] A").insert(99, b).serialize())
+        assertEquals("- [ ] A\n- [ ] B", TodoDocument.parse("- [ ] A").insert(99, listOf(b)).serialize())
     }
 
     @Test
@@ -182,6 +182,56 @@ class TodoDocumentTest {
         assertEquals(before.items[0].id, after.items[2].id)
         assertEquals(before.items[3].id, after.items[3].id)
         assertEquals(before.items[1].id, after.items[4].id)
+    }
+
+    private val nested = TodoDocument.parse("- [ ] A\n  - [x] a1\n  - [ ] a2\n\t- [x] deep\n- [x] B\n  - [x] b1\n\n  - [ ] loose\nnote\n")
+
+    @Test
+    fun aTodoMovesWithItsSubTasksPastTheNextTodoOnItsLevel() {
+        assertEquals(
+            "- [x] B\n  - [x] b1\n- [ ] A\n  - [x] a1\n  - [ ] a2\n\t- [x] deep\n\n  - [ ] loose\nnote\n",
+            nested.move(nested.id("A"), MoveDirection.DOWN)!!.serialize()
+        )
+        assertEquals(nested.move(nested.id("A"), MoveDirection.DOWN), nested.move(nested.id("B"), MoveDirection.UP))
+        assertEquals(
+            "- [ ] A\n  - [ ] a2\n\t- [x] deep\n  - [x] a1\n- [x] B\n  - [x] b1\n\n  - [ ] loose\nnote\n",
+            nested.move(nested.id("a2"), MoveDirection.UP)!!.serialize()
+        )
+    }
+
+    @Test
+    fun aSubTaskStaysUnderItsTodo() {
+        assertFalse(nested.canMove(nested.id("a1"), MoveDirection.UP))
+        assertTrue(nested.canMove(nested.id("a1"), MoveDirection.DOWN))
+        assertFalse(nested.canMove(nested.id("a2"), MoveDirection.DOWN))
+        assertFalse(nested.canMove(nested.id("deep"), MoveDirection.UP))
+        assertEquals(nested, nested.move(nested.id("b1"), MoveDirection.DOWN))
+        // A blank line or a note ends a todo's sub-tasks, so what follows is on the top level.
+        assertTrue(nested.canMove(nested.id("loose"), MoveDirection.UP))
+        assertTrue(nested.canMove(nested.id("note"), MoveDirection.UP))
+        for (item in nested.items) {
+            for (direction in MoveDirection.entries) {
+                assertEquals(nested.canMove(item.id, direction), nested.move(item.id, direction) != nested)
+            }
+        }
+    }
+
+    @Test
+    fun aTodoIsRemovedAndPutBackWithItsSubTasks() {
+        val a = nested.id("A")
+
+        val removed = nested.remove(a)!!
+
+        assertEquals("- [x] B\n  - [x] b1\n\n  - [ ] loose\nnote\n", removed.serialize())
+        assertEquals(listOf("A", "a1", "a2", "deep"), nested.subtree(a)!!.map { it.text })
+        assertEquals(nested, removed.insert(nested.positionOf(a)!!, nested.subtree(a)!!))
+        assertEquals(listOf("a1"), nested.subtree(nested.id("a1"))!!.map { it.text })
+    }
+
+    @Test
+    fun aCheckedTodoWithAnUncheckedSubTaskIsNotCompleted() {
+        assertEquals(listOf("a1", "deep", "B", "b1"), nested.completed.map { it.text })
+        assertEquals(listOf("deep"), TodoDocument.parse("- [x] A\n  - [x] a\n    - [ ] open\n    - [x] deep\n").completed.map { it.text })
     }
 
     private fun TodoDocument.shape(): List<String> = items.shape()

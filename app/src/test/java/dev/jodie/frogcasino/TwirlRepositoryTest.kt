@@ -44,7 +44,7 @@ class TwirlRepositoryTest {
         app.twirl.reload()
         earnSpins(1)
 
-        files["frogpoints.md"] = "500\n" // synced in from another device
+        files["frogpoints.md"] = "500\n"
         app.twirl.spin(WheelSegment.TWO)
 
         assertEquals("502\n", files["frogpoints.md"])
@@ -53,7 +53,7 @@ class TwirlRepositoryTest {
     @Test
     fun aTotalThatCannotBeUnderstoodIsNeverOverwritten(): Unit = runBlocking {
         earnSpins(1)
-        for (content in listOf("1,234\n", "", "forty-two")) {
+        for (content in listOf("1,234\n", "forty-two")) {
             files["frogpoints.md"] = content
 
             assertTrue(runCatching { app.twirl.spin(WheelSegment.ONE) }.isFailure)
@@ -85,7 +85,10 @@ class TwirlRepositoryTest {
     }
 
     @Test
-    fun aMissingPointsFileStartsAtZero(): Unit = runBlocking {
+    fun aMissingOrEmptyPointsFileStartsAtZero(): Unit = runBlocking {
+        app.twirl.reload()
+        assertEquals(Loadable.Loaded(0L), app.twirl.points.value)
+        files["frogpoints.md"] = "\n"
         app.twirl.reload()
         assertEquals(Loadable.Loaded(0L), app.twirl.points.value)
 

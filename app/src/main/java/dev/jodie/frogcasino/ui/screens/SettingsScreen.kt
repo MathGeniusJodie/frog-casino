@@ -3,6 +3,7 @@ package dev.jodie.frogcasino.ui.screens
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,12 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
-    viewModel: FrogCasinoViewModel,
-    modifier: Modifier = Modifier
-) {
+fun SettingsScreen(viewModel: FrogCasinoViewModel) {
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
@@ -45,15 +42,7 @@ fun SettingsScreen(
         viewModel.notify("Allow access to all files, then tap Set again")
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.Bold) }
-            )
-        }
-    ) { innerPadding ->
+    ScreenScaffold(title = "Settings") { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -89,7 +78,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        if (viewModel.hasAllFilesAccess()) {
+                        if (Environment.isExternalStorageManager()) {
                             viewModel.useFolder(pathInput.trim())
                         } else {
                             requestAllFilesAccess()

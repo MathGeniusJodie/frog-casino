@@ -1,7 +1,6 @@
 package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.Priority
-import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.WeekStats
@@ -65,8 +64,7 @@ class StatsTest {
         files["toodle_urgent.md"] = "- [ ] yesterday's\n- [ ] today's\n- [x] checked elsewhere\n- [ ] open\n"
         files["toodle_done/2026-09-09_urgent.md"] = "- [x] earlier today\n"
         app.toodle.reload()
-        fun id(text: String) = app.toodle.lists.value.getValue(Priority.URGENT).valueOrNull!!
-            .items.single { it.text == text }.id
+        fun id(text: String) = app.toodle.id(Priority.URGENT, text)
 
         app.today = wednesday.minusDays(1)
         app.toodle.setChecked(Priority.URGENT, id("yesterday's"), true)

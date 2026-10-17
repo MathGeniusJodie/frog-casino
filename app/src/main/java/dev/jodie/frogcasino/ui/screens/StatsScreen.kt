@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,36 +32,22 @@ import dev.jodie.frogcasino.ui.theme.color
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as DateTextStyle
-import kotlin.math.max
 
 private val MONTH_DAY = DateTimeFormatter.ofPattern("MMM d")
 private val FULL_DATE = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(
-    viewModel: FrogCasinoViewModel,
-    modifier: Modifier = Modifier
-) {
+fun StatsScreen(viewModel: FrogCasinoViewModel) {
     val week by viewModel.week.collectAsStateWithLifecycle()
     val loaded = week.valueOrNull
 
-    // A day picked by tapping; it only applies to the week it belongs to.
     var pickedDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val selectedDay: DayStats? = loaded?.stats?.let { stats ->
         val fallback = if (loaded.isCurrentWeek) loaded.today else stats.start
         stats.days.find { it.date == pickedDate } ?: stats.days.find { it.date == fallback }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = { Text("Done This Week", fontWeight = FontWeight.Bold) }
-            )
-        }
-    ) { innerPadding ->
+    ScreenScaffold(title = if (loaded?.isCurrentWeek == false) "Done That Week" else "Done This Week") { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -109,7 +96,7 @@ fun StatsScreen(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.dayDetails(day: DayStats) {
+private fun LazyListScope.dayDetails(day: DayStats) {
     item {
         Row(
             modifier = Modifier
@@ -123,10 +110,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dayDetails(day: DaySt
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            AssistChip(
-                onClick = { },
-                label = { Text("${day.total} completed") }
-            )
+            Pill("${day.total} completed")
         }
     }
 
@@ -262,7 +246,6 @@ private fun ChartCard(stats: WeekStats, today: LocalDate, selectedDate: LocalDat
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Priority Legend matching cozyui order (Urgent, Frog, Normal, Snail)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -340,7 +323,7 @@ private fun WeeklyStackedBarChart(
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val maxCount = max(stats.busiestDayTotal, 1)
+    val maxCount = stats.busiestDayTotal.coerceAtLeast(1)
     val primary = MaterialTheme.colorScheme.primary
     val locale = LocalLocale.current.platformLocale
 
@@ -371,7 +354,6 @@ private fun WeeklyStackedBarChart(
                     if (day.total > 0) {
                         Text(text = day.total.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
-                    // Stacked from the bottom up: Urgent, Frog, Normal, Snail
                     for (priority in Priority.entries.reversed()) {
                         val count = day.count(priority)
                         if (count == 0) continue

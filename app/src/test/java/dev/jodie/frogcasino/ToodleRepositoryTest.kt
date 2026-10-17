@@ -23,7 +23,7 @@ class ToodleRepositoryTest {
     private fun items(priority: Priority): List<TodoItem> =
         app.toodle.lists.value.getValue(priority).valueOrNull!!.items
 
-    private fun id(priority: Priority, text: String): ItemId = items(priority).single { it.text == text }.id
+    private fun id(priority: Priority, text: String): ItemId = app.toodle.id(priority, text)
 
     @Test
     fun togglingWritesTheFile(): Unit = runBlocking {
@@ -83,7 +83,6 @@ class ToodleRepositoryTest {
         app.toodle.reload()
         val mine = id(Priority.FROG, "mine")
 
-        // Another device syncs in a change while this one still shows the old list.
         files["toodle_frog.md"] = "# Synced heading\n\n- [ ] theirs\n- [ ] mine\n"
         app.toodle.setChecked(Priority.FROG, mine, true)
 
@@ -300,4 +299,43 @@ class ToodleRepositoryTest {
         assertEquals("# Work\n- [ ] A\n\n# Home\n\n- [ ] B\n", files["toodle_urgent.md"])
     }
 
+    @Test
+    fun aMoveThatFailedHalfWayIsFinishedByTryingAgain(): Unit = runBlocking {
+        files["toodle_normal.md"] = "- [ ] Task\n  - [ ] sub\n- [ ] other\n"
+        app.toodle.reload()
+        val task = id(Priority.NORMAL, "Task")
+        app.storage.failingWrites += "toodle_normal.md"
+        assertTrue(runCatching { app.toodle.updateTodo(Priority.NORMAL, task, "Task", Priority.FROG) }.isFailure)
+        assertEquals("- [ ] Task\n  - [ ] sub\n", files["toodle_frog.md"])
+
+        app.storage.failingWrites.clear()
+        app.toodle.updateTodo(Priority.NORMAL, task, "Task", Priority.FROG)
+
+        assertEquals("- [ ] Task\n  - [ ] sub\n", files["toodle_frog.md"])
+        assertEquals("- [ ] other\n", files["toodle_normal.md"])
+        assertEquals(2, items(Priority.FROG).map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun deletingATodoTakesItsSubTasksAndUndoBringsThemBack(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [ ] A\n- [ ] B\n  - [ ] b1\n  - [x] b2\n- [ ] C\n"
+        app.toodle.reload()
+
+        val deleted = app.toodle.delete(Priority.URGENT, id(Priority.URGENT, "B"))
+        assertEquals("- [ ] A\n- [ ] C\n", files["toodle_urgent.md"])
+
+        app.toodle.restore(deleted)
+        assertEquals("- [ ] A\n- [ ] B\n  - [ ] b1\n  - [x] b2\n- [ ] C\n", files["toodle_urgent.md"])
+    }
+
+    @Test
+    fun clearingKeepsACheckedTodoThatStillHasAnUncheckedSubTask(): Unit = runBlocking {
+        files["toodle_urgent.md"] = "- [x] open parent\n  - [x] done sub\n  - [ ] open sub\n- [x] done parent\n  - [x] sub\n"
+        app.toodle.reload()
+
+        val outcome = app.toodle.clearCompleted()
+
+        assertEquals(3, outcome.cleared)
+        assertEquals("- [x] open parent\n  - [ ] open sub\n", files["toodle_urgent.md"])
+    }
 }

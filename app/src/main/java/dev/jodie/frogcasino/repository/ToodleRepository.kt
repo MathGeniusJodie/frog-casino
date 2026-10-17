@@ -21,20 +21,16 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 
-/** What [ToodleRepository.delete] removed, with enough to put it back. */
-data class DeletedItem(val priority: Priority, val item: TodoItem, val position: Int)
+data class DeletedItem(val priority: Priority, val items: List<TodoItem>, val position: Int)
 
 data class ClearOutcome(val cleared: Int, val errors: List<String>)
 
 class ItemGoneException : IOException("That item changed on disk. The list has been reloaded.")
 
 /**
- * The four todo files. The files are the source of truth: every edit re-reads the file, applies
- * the change to what is actually there, and writes the result, so edits made by another device
- * or app in the meantime are kept.
- *
- * An edit that can't be made fails with an [IOException]: an [ItemGoneException] if the item it
- * is about is no longer in the file.
+ * The files are the source of truth: every edit re-reads the file, applies the change to what is
+ * actually there, and writes the result, so edits made by another device or app in the meantime
+ * are kept.
  */
 class ToodleRepository(
     private val storage: () -> StorageBackend,
@@ -47,7 +43,6 @@ class ToodleRepository(
 
     private val _lists = MutableStateFlow(Priority.entries.associateWith<Priority, Loadable<TodoDocument>> { Loadable.Loading })
 
-    /** A list that is [Loadable.Failed] has a file that couldn't be read. Nothing is written to it while in that state. */
     val lists: StateFlow<Map<Priority, Loadable<TodoDocument>>> = _lists.asStateFlow()
 
     private suspend fun <T> locked(block: suspend Session.() -> T): T =
@@ -55,12 +50,8 @@ class ToodleRepository(
 
     private fun publish(priority: Priority, state: Loadable<TodoDocument>) = _lists.update { it + (priority to state) }
 
-    /**
-     * The files as one locked operation sees them. The backend is fixed for the whole operation,
-     * so switching storage location part-way can't split an edit across two folders.
-     */
+    /** The backend is fixed for the whole operation, so switching storage location part-way can't split an edit across two folders. */
     private inner class Session(val backend: StorageBackend) {
-        /** Reads the file from disk and publishes what was found. A file that isn't there reads as an empty one. */
         fun read(priority: Priority): TodoDocument {
             val text = try {
                 backend.read(priority.fileName)
@@ -77,7 +68,6 @@ class ToodleRepository(
             publish(priority, Loadable.Loaded(document))
         }
 
-        /** Applies [transform] to the file as it is on disk right now. A null result means the target item is gone. */
         fun edit(priority: Priority, transform: (TodoDocument) -> TodoDocument?) {
             val document = read(priority)
             val updated = transform(document) ?: throw ItemGoneException()
@@ -85,9 +75,10 @@ class ToodleRepository(
         }
 
         fun transfer(from: Priority, to: Priority, id: ItemId) {
-            val item = read(from).find(id) ?: throw ItemGoneException()
+            val moving = read(from).subtree(id) ?: throw ItemGoneException()
             // Destination first: if the second write fails the item exists twice rather than nowhere.
-            edit(to) { it.add(listOf(item)) }
+            // Trying again then finds it already there, and only finishes the job.
+            edit(to) { if (it.find(id) != null) it else it.add(moving) }
             edit(from) { it.remove(id) }
         }
     }
@@ -111,10 +102,6 @@ class ToodleRepository(
     }
 
     /**
-     * Checks or unchecks a todo, and returns whether that earned a spin. Checking records it in
-     * today's done file and, for a priority that earns one, awards a spin. Unchecking takes
-     * neither back.
-     *
      * The wanted state is given rather than flipped, so a request repeated before the first has
      * shown on screen (a double tap) changes nothing the second time.
      */
@@ -134,7 +121,6 @@ class ToodleRepository(
         priority.earnsSpin
     }
 
-    /** Rewrites a todo's text, which must not be blank, moving it to [newPriority] if that differs. */
     suspend fun updateTodo(priority: Priority, id: ItemId, newText: String, newPriority: Priority): Unit = locked {
         require(newText.isNotBlank()) { "A todo can't be empty" }
         edit(priority) { document ->
@@ -144,14 +130,12 @@ class ToodleRepository(
         if (newPriority != priority) transfer(priority, newPriority, id)
     }
 
-    /** Replaces a note with whatever [newText] reads back as; blank text deletes it. */
     suspend fun updateNote(priority: Priority, id: ItemId, newText: String): Unit = locked {
         edit(priority) { document ->
             if (document.find(id) is TodoItem.Note) document.replace(id, TodoItem.fromUserText(newText)) else null
         }
     }
 
-    /** Turns a todo into a note, or each line of a note into a todo. */
     suspend fun convert(priority: Priority, id: ItemId): Unit = locked {
         edit(priority) { document ->
             val replacement = when (val item = document.find(id) ?: return@edit null) {
@@ -169,26 +153,27 @@ class ToodleRepository(
 
     suspend fun delete(priority: Priority, id: ItemId): DeletedItem = locked {
         val document = read(priority)
-        val item = document.find(id) ?: throw ItemGoneException()
+        val items = document.subtree(id) ?: throw ItemGoneException()
         val position = checkNotNull(document.positionOf(id))
         write(priority, checkNotNull(document.remove(id)))
-        DeletedItem(priority, item, position)
+        DeletedItem(priority, items, position)
     }
 
     suspend fun restore(deleted: DeletedItem): Unit = locked {
-        edit(deleted.priority) { it.insert(deleted.position, deleted.item) }
+        edit(deleted.priority) { it.insert(deleted.position, deleted.items) }
     }
 
-    /** Removes checked todos from the lists. Each was already recorded in a done file when it was checked. */
+    /** Nothing is archived here: each todo was already recorded in a done file when it was checked. */
     suspend fun clearCompleted(): ClearOutcome = locked {
         var cleared = 0
         val errors = mutableListOf<String>()
         for (priority in Priority.entries) {
             try {
                 val document = read(priority)
-                val checked = document.items.filter { it is TodoItem.Checkbox && it.checked }
-                if (checked.isNotEmpty()) write(priority, checked.fold(document) { current, todo -> current.remove(todo.id) ?: current })
-                cleared += checked.size
+                val completed = document.completed
+                // A sub-task has already gone with its todo by the time its own turn comes.
+                if (completed.isNotEmpty()) write(priority, completed.fold(document) { current, todo -> current.remove(todo.id) ?: current })
+                cleared += completed.size
             } catch (e: IOException) {
                 errors += e.describe()
             }
