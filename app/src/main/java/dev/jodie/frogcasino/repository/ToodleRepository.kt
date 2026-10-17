@@ -2,7 +2,6 @@ package dev.jodie.frogcasino.repository
 
 import dev.jodie.frogcasino.model.ItemId
 import dev.jodie.frogcasino.model.Loadable
-import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.TodoItem
@@ -153,8 +152,8 @@ class ToodleRepository(
         transfer(priority, newPriority, id)
     }
 
-    suspend fun move(priority: Priority, id: ItemId, direction: MoveDirection): Unit = locked {
-        edit(priority) { it.move(id, direction) }
+    suspend fun move(priority: Priority, id: ItemId, place: Int): Unit = locked {
+        edit(priority) { it.move(id, place) }
     }
 
     suspend fun delete(priority: Priority, id: ItemId): DeletedItem = locked {

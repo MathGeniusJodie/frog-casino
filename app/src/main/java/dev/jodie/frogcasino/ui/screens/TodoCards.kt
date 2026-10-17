@@ -19,20 +19,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoItem
 import dev.jodie.frogcasino.ui.ItemAction
 import dev.jodie.frogcasino.ui.theme.color
 
-// Four of these sit side by side on every row, so each is as big as leaves the text room.
+// Three of these sit side by side on every row, so each is as big as leaves the text room.
 private val CONTROL_SIZE = 36.dp
 
 @Composable
 private fun ItemControls(
     priority: Priority,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    dragHandle: Modifier?,
     convertLabel: String,
     convertIcon: ImageVector,
     editLabel: String,
@@ -40,8 +38,10 @@ private fun ItemControls(
     onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
 ) {
-    ControlButton(Icons.Default.KeyboardArrowUp, "Move Up", canMoveUp) { onAction(ItemAction.Move(MoveDirection.UP)) }
-    ControlButton(Icons.Default.KeyboardArrowDown, "Move Down", canMoveDown) { onAction(ItemAction.Move(MoveDirection.DOWN)) }
+    // Not a button: a click target would compete with the drag. Without one, there is nothing to reorder among.
+    Box(modifier = (dragHandle ?: Modifier).size(CONTROL_SIZE), contentAlignment = Alignment.Center) {
+        ControlIcon(Icons.Default.DragHandle, "Reorder", enabled = dragHandle != null)
+    }
     ControlButton(Icons.Default.DeleteOutline, deleteLabel) { onAction(ItemAction.Delete) }
 
     Box {
@@ -98,19 +98,23 @@ private fun ItemControls(
 }
 
 @Composable
-private fun ControlButton(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ControlButton(icon: ImageVector, description: String, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
-        enabled = enabled,
         modifier = Modifier.size(CONTROL_SIZE)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.25f),
-            modifier = Modifier.size(20.dp)
-        )
+        ControlIcon(icon, description)
     }
+}
+
+@Composable
+private fun ControlIcon(icon: ImageVector, description: String, enabled: Boolean = true) {
+    Icon(
+        imageVector = icon,
+        contentDescription = description,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.25f),
+        modifier = Modifier.size(20.dp)
+    )
 }
 
 private val INDENT_PER_COLUMN = 6.dp
@@ -120,8 +124,7 @@ private val MAX_INDENT = 96.dp
 fun TodoCard(
     priority: Priority,
     item: TodoItem.Checkbox,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    dragHandle: Modifier?,
     onCheckedChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
@@ -160,8 +163,7 @@ fun TodoCard(
 
         ItemControls(
             priority = priority,
-            canMoveUp = canMoveUp,
-            canMoveDown = canMoveDown,
+            dragHandle = dragHandle,
             convertLabel = "Convert to Note",
             convertIcon = Icons.AutoMirrored.Filled.StickyNote2,
             editLabel = "Edit Task",
@@ -176,8 +178,7 @@ fun TodoCard(
 fun NoteCard(
     priority: Priority,
     item: TodoItem.Note,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    dragHandle: Modifier?,
     onEdit: () -> Unit,
     onAction: (ItemAction) -> Unit,
 ) {
@@ -211,8 +212,7 @@ fun NoteCard(
 
             ItemControls(
                 priority = priority,
-                canMoveUp = canMoveUp,
-                canMoveDown = canMoveDown,
+                dragHandle = dragHandle,
                 convertLabel = "Convert to Task",
                 convertIcon = Icons.Default.CheckBox,
                 editLabel = "Edit Note",

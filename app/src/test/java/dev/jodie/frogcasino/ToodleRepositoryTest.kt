@@ -2,7 +2,6 @@ package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.ItemId
 import dev.jodie.frogcasino.model.Loadable
-import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoItem
 import dev.jodie.frogcasino.model.valueOrNull
@@ -120,8 +119,8 @@ class ToodleRepositoryTest {
         files["toodle_urgent.md"] = "- [ ] A\n- [ ] B\n- [ ] C\n"
         app.toodle.reload()
 
-        app.toodle.move(Priority.URGENT, id(Priority.URGENT, "C"), MoveDirection.UP)
-        app.toodle.move(Priority.URGENT, id(Priority.URGENT, "A"), MoveDirection.DOWN)
+        app.toodle.move(Priority.URGENT, id(Priority.URGENT, "C"), place = 1)
+        app.toodle.move(Priority.URGENT, id(Priority.URGENT, "A"), place = 1)
 
         assertEquals("- [ ] C\n- [ ] A\n- [ ] B\n", files["toodle_urgent.md"])
     }

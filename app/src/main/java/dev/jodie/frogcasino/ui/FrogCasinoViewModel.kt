@@ -7,7 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jodie.frogcasino.model.ItemId
 import dev.jodie.frogcasino.model.Loadable
-import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.WheelSegment
@@ -43,7 +42,8 @@ import java.io.IOException
 import java.time.LocalDate
 
 sealed interface ItemAction {
-    data class Move(val direction: MoveDirection) : ItemAction
+    /** To [place] among the item's siblings. */
+    data class Move(val place: Int) : ItemAction
     data class ChangePriority(val priority: Priority) : ItemAction
 
     data object Convert : ItemAction
@@ -179,7 +179,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onItemAction(priority: Priority, id: ItemId, action: ItemAction) = launchReporting {
         when (action) {
-            is ItemAction.Move -> toodle.move(priority, id, action.direction)
+            is ItemAction.Move -> toodle.move(priority, id, action.place)
             is ItemAction.ChangePriority -> {
                 toodle.changePriority(priority, id, action.priority)
                 notify("Moved to ${action.priority.emoji} ${action.priority.displayName}")

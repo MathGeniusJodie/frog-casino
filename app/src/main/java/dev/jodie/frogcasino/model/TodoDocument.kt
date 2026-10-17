@@ -9,8 +9,6 @@ value class ItemId(val value: String) {
     }
 }
 
-enum class MoveDirection { UP, DOWN }
-
 sealed interface Block {
     val lines: List<String>
 
@@ -160,33 +158,32 @@ data class TodoDocument private constructor(private val blocks: List<Block>) {
 
     fun remove(id: ItemId): TodoDocument? = positionOf(id)?.let { splice(it, removed = span(it).count(), emptyList()) }
 
-    fun canMove(id: ItemId, direction: MoveDirection): Boolean = positionOf(id)?.let { sibling(it, direction) } != null
+    /** The items on [id]'s level under the same todo, [id] among them, in order. */
+    fun siblings(id: ItemId): List<ItemId>? =
+        positionOf(id)?.let { position -> siblingPositions(position).map { (blocks[it] as TodoItem).id } }
 
-    fun move(id: ItemId, direction: MoveDirection): TodoDocument? {
+    /**
+     * Puts [id] at [place] among its siblings, and the siblings in between shift over by one.
+     * Moving it to where it already is changes nothing, so the same move can be made twice.
+     */
+    fun move(id: ItemId, place: Int): TodoDocument? {
         val position = positionOf(id) ?: return null
-        val sibling = sibling(position, direction) ?: return this
+        val siblings = siblingPositions(position)
+        val target = siblings[place.coerceIn(siblings.indices)]
         // Blank lines stay where they are: the item is taken out and put down beside the item
         // whose place it takes.
         val moving = span(position)
         val others = blocks.spliced(moving.first, removed = moving.count(), emptyList())
-        val destination = when (direction) {
-            MoveDirection.UP -> sibling
-            MoveDirection.DOWN -> span(sibling).last + 1 - moving.count()
-        }
+        val destination = if (target < position) target else span(target).last + 1 - moving.count()
         return withBlocks(others.spliced(destination, removed = 0, blocks.slice(moving)))
     }
+
+    private fun siblingPositions(position: Int): List<Int> =
+        blocks.indices.filter { blocks[it] is TodoItem && parents[it] == parents[position] }
 
     private fun span(position: Int): IntRange {
         val end = (position + 1..blocks.lastIndex).firstOrNull { (parents[it] ?: -1) < position } ?: blocks.size
         return position until end
-    }
-
-    private fun sibling(position: Int, direction: MoveDirection): Int? {
-        val candidates = when (direction) {
-            MoveDirection.UP -> position - 1 downTo 0
-            MoveDirection.DOWN -> span(position).last + 1..blocks.lastIndex
-        }
-        return candidates.firstOrNull { blocks[it] is TodoItem && parents[it] == parents[position] }
     }
 
     /**

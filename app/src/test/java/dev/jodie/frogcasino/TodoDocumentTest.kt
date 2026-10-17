@@ -1,7 +1,6 @@
 package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.ItemId
-import dev.jodie.frogcasino.model.MoveDirection
 import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.TodoItem
 import org.junit.Assert.assertEquals
@@ -116,15 +115,26 @@ class TodoDocumentTest {
     }
 
     @Test
-    fun movesItemsAndLeavesItemsAtTheEdgesAlone() {
-        val document = TodoDocument.parse("- [ ] A\n- [ ] B\n- [ ] C\n")
-        val (a, b, c) = document.items.map { it.id }
+    fun anItemIsMovedToAPlaceAmongItsSiblings() {
+        val document = TodoDocument.parse("- [ ] A\n- [ ] B\n- [ ] C\n- [ ] D\n")
+        val (a, b, _, d) = document.items.map { it.id }
 
-        assertEquals("- [ ] B\n- [ ] A\n- [ ] C\n", document.move(b, MoveDirection.UP)!!.serialize())
-        assertEquals("- [ ] A\n- [ ] C\n- [ ] B\n", document.move(b, MoveDirection.DOWN)!!.serialize())
-        assertEquals(document, document.move(a, MoveDirection.UP))
-        assertEquals(document, document.move(c, MoveDirection.DOWN))
-        assertNull(TodoDocument.EMPTY.move(a, MoveDirection.UP))
+        assertEquals("- [ ] B\n- [ ] A\n- [ ] C\n- [ ] D\n", document.move(b, place = 0)!!.serialize())
+        assertEquals("- [ ] B\n- [ ] C\n- [ ] D\n- [ ] A\n", document.move(a, place = 3)!!.serialize())
+        assertEquals("- [ ] A\n- [ ] D\n- [ ] B\n- [ ] C\n", document.move(d, place = 1)!!.serialize())
+        assertEquals(document.move(a, place = 3), document.move(a, place = 99))
+        assertEquals(document, document.move(b, place = 1))
+        assertNull(TodoDocument.EMPTY.move(a, place = 0))
+    }
+
+    @Test
+    fun makingTheSameMoveTwiceChangesNothingTheSecondTime() {
+        val document = TodoDocument.parse("- [ ] A\n- [ ] B\n- [ ] C\n")
+        val a = document.items[0].id
+
+        val moved = document.move(a, place = 2)!!
+
+        assertEquals(moved, moved.move(a, place = 2))
     }
 
     @Test
@@ -132,8 +142,8 @@ class TodoDocumentTest {
         val document = TodoDocument.parse("- [ ] A\n\n- [ ] B\n- [ ] C\n\n")
         val (a, b) = document.items.map { it.id }
 
-        assertEquals("- [ ] B\n- [ ] A\n\n- [ ] C\n\n", document.move(b, MoveDirection.UP)!!.serialize())
-        assertEquals("\n- [ ] B\n- [ ] A\n- [ ] C\n\n", document.move(a, MoveDirection.DOWN)!!.serialize())
+        assertEquals("- [ ] B\n- [ ] A\n\n- [ ] C\n\n", document.move(b, place = 0)!!.serialize())
+        assertEquals("\n- [ ] B\n- [ ] A\n- [ ] C\n\n", document.move(a, place = 1)!!.serialize())
         assertEquals("- [ ] A\n\n- [ ] C\n\n", document.remove(b)!!.serialize())
         assertEquals("- [ ] A\n\n- [ ] B\n- [ ] C\n- [ ] D\n\n", document.add(listOf(TodoItem.Checkbox.of("D"))).serialize())
     }
@@ -142,7 +152,7 @@ class TodoDocumentTest {
     fun notesMovedNextToEachOtherStaySeparateNotes() {
         val document = TodoDocument.parse("first\n- [ ] between\nsecond\n")
 
-        val moved = document.move(document.items[1].id, MoveDirection.DOWN)!!
+        val moved = document.move(document.items[1].id, place = 2)!!
 
         assertEquals("first\n\nsecond\n- [ ] between\n", moved.serialize())
         assertEquals(document.items.map { it.id }.toSet(), TodoDocument.parse(moved.serialize()).adoptIdsFrom(moved).items.map { it.id }.toSet())
@@ -187,33 +197,24 @@ class TodoDocumentTest {
     private val nested = TodoDocument.parse("- [ ] A\n  - [x] a1\n  - [ ] a2\n\t- [x] deep\n- [x] B\n  - [x] b1\n\n  - [ ] loose\nnote\n")
 
     @Test
-    fun aTodoMovesWithItsSubTasksPastTheNextTodoOnItsLevel() {
-        assertEquals(
-            "- [x] B\n  - [x] b1\n- [ ] A\n  - [x] a1\n  - [ ] a2\n\t- [x] deep\n\n  - [ ] loose\nnote\n",
-            nested.move(nested.id("A"), MoveDirection.DOWN)!!.serialize()
-        )
-        assertEquals(nested.move(nested.id("A"), MoveDirection.DOWN), nested.move(nested.id("B"), MoveDirection.UP))
+    fun aTodoMovesWithItsSubTasksPastTheTodoItTakesThePlaceOf() {
+        val aAfterB = "- [x] B\n  - [x] b1\n- [ ] A\n  - [x] a1\n  - [ ] a2\n\t- [x] deep\n\n  - [ ] loose\nnote\n"
+        assertEquals(aAfterB, nested.move(nested.id("A"), place = 1)!!.serialize())
+        assertEquals(nested.move(nested.id("A"), place = 1), nested.move(nested.id("B"), place = 0))
         assertEquals(
             "- [ ] A\n  - [ ] a2\n\t- [x] deep\n  - [x] a1\n- [x] B\n  - [x] b1\n\n  - [ ] loose\nnote\n",
-            nested.move(nested.id("a2"), MoveDirection.UP)!!.serialize()
+            nested.move(nested.id("a2"), place = 0)!!.serialize()
         )
     }
 
     @Test
     fun aSubTaskStaysUnderItsTodo() {
-        assertFalse(nested.canMove(nested.id("a1"), MoveDirection.UP))
-        assertTrue(nested.canMove(nested.id("a1"), MoveDirection.DOWN))
-        assertFalse(nested.canMove(nested.id("a2"), MoveDirection.DOWN))
-        assertFalse(nested.canMove(nested.id("deep"), MoveDirection.UP))
-        assertEquals(nested, nested.move(nested.id("b1"), MoveDirection.DOWN))
+        assertEquals(listOf("a1", "a2"), nested.siblings(nested.id("a1"))!!.map { nested.find(it)!!.text })
+        assertEquals(listOf("deep"), nested.siblings(nested.id("deep"))!!.map { nested.find(it)!!.text })
         // A blank line or a note ends a todo's sub-tasks, so what follows is on the top level.
-        assertTrue(nested.canMove(nested.id("loose"), MoveDirection.UP))
-        assertTrue(nested.canMove(nested.id("note"), MoveDirection.UP))
-        for (item in nested.items) {
-            for (direction in MoveDirection.entries) {
-                assertEquals(nested.canMove(item.id, direction), nested.move(item.id, direction) != nested)
-            }
-        }
+        assertEquals(listOf("A", "B", "loose", "note"), nested.siblings(nested.id("loose"))!!.map { nested.find(it)!!.text })
+        assertEquals(nested, nested.move(nested.id("deep"), place = 1))
+        assertEquals(nested.move(nested.id("a1"), place = 1), nested.move(nested.id("a1"), place = 5))
     }
 
     @Test
