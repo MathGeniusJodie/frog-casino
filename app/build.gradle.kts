@@ -20,6 +20,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Sideloaded only, so the debug key is enough. It also lets a release build install
+            // over a debug one without wiping the app's data.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

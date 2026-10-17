@@ -19,6 +19,9 @@ Files are re-read whenever you open the app and before every change, so edits fr
 ## Building
 
 ```bash
+./gradlew installRelease       # build and install on a connected phone
 ./gradlew assembleDebug        # APK lands in app/build/outputs/apk/debug/
 ./gradlew testDebugUnitTest    # run the tests
 ```
+
+Use the release build day to day: the debug one starts about 2.5× slower.
