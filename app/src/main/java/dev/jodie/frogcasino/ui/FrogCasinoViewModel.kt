@@ -148,8 +148,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setChecked(priority: Priority, id: ItemId, checked: Boolean) = launchReporting {
         try {
-            val spinEarned = toodle.setChecked(priority, id, checked)
-            if (spinEarned) notify("You earned a spin! Tap the wheel to use it.")
+            toodle.setChecked(priority, id, checked)
         } finally {
             // Checking writes to today's done file, which the tally and the chart read.
             if (checked) loadArchive()

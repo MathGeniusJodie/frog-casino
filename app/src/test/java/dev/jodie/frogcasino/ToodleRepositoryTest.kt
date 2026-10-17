@@ -41,8 +41,8 @@ class ToodleRepositoryTest {
         app.toodle.reload()
         val frog = id(Priority.FROG, "frog")
 
-        assertTrue(app.toodle.setChecked(Priority.FROG, frog, true))
-        assertFalse(app.toodle.setChecked(Priority.FROG, frog, true))
+        app.toodle.setChecked(Priority.FROG, frog, true)
+        app.toodle.setChecked(Priority.FROG, frog, true)
         app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "done by hand"), true)
 
         assertEquals("- [x] frog\n- [X] done by hand\n", files["toodle_frog.md"])
@@ -229,8 +229,8 @@ class ToodleRepositoryTest {
         app.toodle.reload()
         val big = id(Priority.URGENT, "big one")
 
-        assertTrue(app.toodle.setChecked(Priority.URGENT, big, true))
-        assertFalse(app.toodle.setChecked(Priority.NORMAL, id(Priority.NORMAL, "small one"), true))
+        app.toodle.setChecked(Priority.URGENT, big, true)
+        app.toodle.setChecked(Priority.NORMAL, id(Priority.NORMAL, "small one"), true)
         assertEquals(1, app.spins.state.value)
         assertEquals(1, app.savedSpins)
     }
@@ -245,9 +245,10 @@ class ToodleRepositoryTest {
         app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "done monday"), true)
         app.today = LocalDate.of(2026, 9, 8)
         app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "done tuesday"), true)
-        assertFalse(app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, ""), true))
+        app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, ""), true)
 
         assertEquals("- [x] done monday\n- [x] done tuesday\n- [x] done elsewhere\n- [x] \n", files["toodle_urgent.md"])
+        assertEquals(2, app.spins.state.value)
         assertEquals("- [x] earlier\n- [x] done monday\n", files["toodle_done/2026-09-07_urgent.md"])
         assertEquals("- [x] done tuesday\n", files["toodle_done/2026-09-08_urgent.md"])
         assertNull(files["toodle_done/2026-09-08_frog.md"])
@@ -259,7 +260,7 @@ class ToodleRepositoryTest {
         app.toodle.reload()
         app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "frog"), true)
 
-        assertFalse(app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "frog"), false))
+        app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "frog"), false)
 
         assertEquals("- [ ] frog\n", files["toodle_frog.md"])
         assertEquals("- [x] frog\n", files["toodle_done/2026-09-09_frog.md"])

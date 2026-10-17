@@ -106,20 +106,19 @@ class ToodleRepository(
      * The wanted state is given rather than flipped, so a request repeated before the first has
      * shown on screen (a double tap) changes nothing the second time.
      */
-    suspend fun setChecked(priority: Priority, id: ItemId, checked: Boolean): Boolean = locked {
+    suspend fun setChecked(priority: Priority, id: ItemId, checked: Boolean): Unit = locked {
         val document = read(priority)
         val checkbox = document.find(id) as? TodoItem.Checkbox ?: throw ItemGoneException()
-        if (checkbox.checked == checked) return@locked false
+        if (checkbox.checked == checked) return@locked
         write(priority, checkNotNull(document.replace(id, listOf(checkbox.withChecked(checked)))))
         // A todo with no text isn't an accomplishment: it is neither recorded nor rewarded.
-        if (!checked || checkbox.text.isBlank()) return@locked false
+        if (!checked || checkbox.text.isBlank()) return@locked
         try {
             doneArchive.append(backend, today(), priority, checkbox.text)
         } catch (e: IOException) {
             throw IOException("Checked, but it couldn't be recorded in ${DoneArchive.DIRECTORY}/: ${e.describe()}", e)
         }
         if (priority.earnsSpin) spins.earn()
-        priority.earnsSpin
     }
 
     suspend fun updateTodo(priority: Priority, id: ItemId, newText: String, newPriority: Priority): Unit = locked {
