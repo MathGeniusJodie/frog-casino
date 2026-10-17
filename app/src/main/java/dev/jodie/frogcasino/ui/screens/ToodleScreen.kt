@@ -2,7 +2,7 @@ package dev.jodie.frogcasino.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -57,8 +57,7 @@ fun ToodleScreen(viewModel: FrogCasinoViewModel, priority: Priority, onAdd: () -
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 8.dp, bottom = FAB_CLEARANCE)
                 ) {
-                    itemsIndexed(document.items, key = { _, item -> item.id.value }) { index, item ->
-                        if (index > 0) HorizontalDivider()
+                    items(document.items, key = { item -> item.id.value }) { item ->
                         val canMoveUp = document.canMove(item.id, MoveDirection.UP)
                         val canMoveDown = document.canMove(item.id, MoveDirection.DOWN)
                         when (item) {
@@ -83,6 +82,7 @@ fun ToodleScreen(viewModel: FrogCasinoViewModel, priority: Priority, onAdd: () -
                                 onAction = { viewModel.onItemAction(priority, item.id, it) }
                             )
                         }
+                        HorizontalDivider()
                     }
                 }
             }
