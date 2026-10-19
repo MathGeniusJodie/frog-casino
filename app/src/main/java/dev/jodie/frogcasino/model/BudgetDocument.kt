@@ -8,6 +8,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
 private val FORMAT: CSVFormat = CSVFormat.DEFAULT.builder().setTrim(true).get()
+private val DOLLAR_SIGN = Regex("^([+-]?)\\$")
+private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
 
 /** A whole number of cents, so a fraction of a cent can't be represented. */
 @JvmInline
@@ -24,7 +26,7 @@ value class Cents(val value: Long) {
     companion object {
         /** Accepts `12`, `-12.5`, `$12.50` and `-$12.50`. Null for anything else, or for a fraction of a cent. */
         fun parse(text: String): Cents? = try {
-            val number = text.trim().replaceFirst(Regex("^([+-]?)\\$"), "$1")
+            val number = text.trim().replaceFirst(DOLLAR_SIGN, "$1")
             Cents(BigDecimal(number).movePointRight(2).longValueExact())
         } catch (e: NumberFormatException) {
             null
@@ -45,28 +47,20 @@ value class Category private constructor(val name: String) {
 }
 
 /** Fields are single-line and trimmed, since a line break would split the entry across lines and surrounding space is trimmed away when read. */
-private fun singleLine(text: String): String = text.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim()
+private fun singleLine(text: String): String = text.replace(LINE_BREAKS, " ").trim()
 
-class BudgetEntry private constructor(
+@ConsistentCopyVisibility
+data class BudgetEntry private constructor(
     val date: LocalDate,
     val description: String,
     /** Negative for money spent. */
     val amount: Cents,
     val category: Category?,
 ) {
-    override fun equals(other: Any?): Boolean = other is BudgetEntry &&
-            date == other.date && description == other.description && amount == other.amount && category == other.category
-
-    override fun hashCode(): Int = listOf(date, description, amount, category).hashCode()
-
     override fun toString(): String = toCsv()
 
     /** Always starts with the date's digit, so it can't be mistaken for a comment. */
-    fun toCsv(): String = if (category == null) {
-        FORMAT.format(date.toString(), description, amount.toString())
-    } else {
-        FORMAT.format(date.toString(), description, amount.toString(), category.name)
-    }
+    fun toCsv(): String = FORMAT.format(*listOfNotNull(date.toString(), description, amount.toString(), category?.name).toTypedArray())
 
     companion object {
         fun of(date: LocalDate, description: String, amount: Cents, category: Category?) =
@@ -98,17 +92,23 @@ sealed interface BudgetLine {
  */
 data class BudgetDocument(val lines: List<BudgetLine>, private val lineSeparator: String = "\n") {
 
-    val entries: List<BudgetLine.Entry> get() = lines.filterIsInstance<BudgetLine.Entry>()
+    // Worked out once each, since the document never changes.
 
-    /** Each problem line with its 1-based line number. */
-    val problems: List<Pair<Int, BudgetLine.Invalid>>
-        get() = lines.withIndex().mapNotNull { (index, line) -> (line as? BudgetLine.Invalid)?.let { index + 1 to it } }
+    /** Each entry with its index in [lines]. */
+    val entries: List<IndexedValue<BudgetLine.Entry>> by lazy { indexed() }
 
-    val categories: List<Category>
-        get() = entries.mapNotNull { it.entry.category }.distinct().sortedBy { it.name.lowercase() }
+    /** Each problem line with its index in [lines]. */
+    val problems: List<IndexedValue<BudgetLine.Invalid>> by lazy { indexed() }
+
+    val categories: List<Category> by lazy {
+        entries.mapNotNull { it.value.entry.category }.distinct().sortedBy { it.name.lowercase() }
+    }
 
     /** A BigDecimal, so no number of entries can overflow it. */
-    val balance: BigDecimal get() = entries.fold(BigDecimal.ZERO) { sum, line -> sum + line.entry.amount.toBigDecimal() }
+    val balance: BigDecimal by lazy { entries.fold(BigDecimal.ZERO) { sum, line -> sum + line.value.entry.amount.toBigDecimal() } }
+
+    private inline fun <reified T : BudgetLine> indexed(): List<IndexedValue<T>> =
+        lines.withIndex().mapNotNull { (index, line) -> (line as? T)?.let { IndexedValue(index, it) } }
 
     fun serialize(): String = if (lines.isEmpty()) "" else lines.joinToString(lineSeparator, postfix = lineSeparator) { it.raw }
 
@@ -133,12 +133,19 @@ data class BudgetDocument(val lines: List<BudgetLine>, private val lineSeparator
         fun parse(text: String): BudgetDocument {
             val separator = if ("\r\n" in text) "\r\n" else "\n"
             val body = text.removeSuffix(separator)
-            val lines = if (body.isEmpty()) emptyList() else body.split(Regex("\r?\n")).map(::parseLine)
+            if (body.isEmpty()) return BudgetDocument(emptyList(), separator)
+            // Only the first line with fields in it can be a header row.
+            var headerAllowed = true
+            val lines = body.lines().map { raw ->
+                parseLine(raw, headerAllowed).also { if (!isCommentOrBlank(raw)) headerAllowed = false }
+            }
             return BudgetDocument(lines, separator)
         }
 
-        fun parseLine(raw: String): BudgetLine {
-            if (raw.isBlank() || raw.trimStart().startsWith('#')) return BudgetLine.Ignored(raw)
+        private fun isCommentOrBlank(raw: String) = raw.isBlank() || raw.trimStart().startsWith('#')
+
+        fun parseLine(raw: String, headerAllowed: Boolean = false): BudgetLine {
+            if (isCommentOrBlank(raw)) return BudgetLine.Ignored(raw)
             val fields = try {
                 FORMAT.parse(raw.reader()).use { it.records.single().values().toList() }
             } catch (e: IOException) {
@@ -146,7 +153,7 @@ data class BudgetDocument(val lines: List<BudgetLine>, private val lineSeparator
             } catch (e: UncheckedIOException) {
                 return BudgetLine.Invalid(raw, "Isn't valid CSV")
             }
-            if (fields.first().equals("date", ignoreCase = true)) return BudgetLine.Ignored(raw)
+            if (headerAllowed && fields.first().equals("date", ignoreCase = true)) return BudgetLine.Ignored(raw)
             if (fields.size !in 3..4) return BudgetLine.Invalid(raw, "Has ${fields.size} fields instead of date,description,amount[,category]")
             val date = try {
                 LocalDate.parse(fields[0])

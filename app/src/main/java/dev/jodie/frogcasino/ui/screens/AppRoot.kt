@@ -17,12 +17,17 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.jodie.frogcasino.ui.BudgetViewModel
+import dev.jodie.frogcasino.ui.FrogCasinoViewModel
 
 private enum class App(val title: String, val selectedIcon: ImageVector, val unselectedIcon: ImageVector) {
     TOODLE("Toodle", Icons.AutoMirrored.Filled.FactCheck, Icons.AutoMirrored.Outlined.FactCheck),
@@ -30,7 +35,14 @@ private enum class App(val title: String, val selectedIcon: ImageVector, val uns
 }
 
 @Composable
-fun AppRoot() {
+fun AppRoot(toodle: FrogCasinoViewModel = viewModel(), budget: BudgetViewModel = viewModel()) {
+    // Files may have been changed by a sync client while the app was away, so every resume
+    // re-reads them. This is here rather than in each tab so that switching tabs doesn't count.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        toodle.reloadAll()
+        budget.reload()
+    }
+
     var current by rememberSaveable { mutableStateOf(App.TOODLE) }
     // Each app keeps its own scroll position and open tab while the other is shown.
     val stateHolder = rememberSaveableStateHolder()
@@ -60,8 +72,8 @@ fun AppRoot() {
         ) {
             stateHolder.SaveableStateProvider(current.name) {
                 when (current) {
-                    App.TOODLE -> MainScreen()
-                    App.BUDGET -> BudgetScreen()
+                    App.TOODLE -> MainScreen(toodle)
+                    App.BUDGET -> BudgetScreen(budget)
                 }
             }
         }

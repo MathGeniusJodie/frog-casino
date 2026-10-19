@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
-/** One per process, so every screen sees the same folder and a change to it reaches them all. */
-class StorageManager private constructor(context: Context) {
+/** There is one, owned by FrogCasinoApp, so every screen sees the same folder. */
+class StorageManager(context: Context) {
     private val prefs = context.getSharedPreferences("frog_casino_prefs", Context.MODE_PRIVATE)
 
     val defaultFolder = File(context.filesDir, "toodle")
@@ -21,14 +21,7 @@ class StorageManager private constructor(context: Context) {
         _folder.value = folder
     }
 
-    companion object {
-        private const val KEY_FOLDER = "folder"
-
-        @Volatile
-        private var instance: StorageManager? = null
-
-        fun get(context: Context): StorageManager = instance ?: synchronized(this) {
-            instance ?: StorageManager(context.applicationContext).also { instance = it }
-        }
+    private companion object {
+        const val KEY_FOLDER = "folder"
     }
 }

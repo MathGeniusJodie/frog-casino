@@ -43,8 +43,8 @@ class BudgetTest {
         )
 
         assertEquals(3, document.entries.size)
-        assertEquals("Coffee, large", document.entries[1].entry.description)
-        assertNull(document.entries[2].entry.category)
+        assertEquals("Coffee, large", document.entries[1].value.entry.description)
+        assertNull(document.entries[2].value.entry.category)
         assertEquals(listOf("Food", "Income"), document.categories.map { it.name })
         assertEquals(BigDecimal("1492.75"), document.balance)
         assertTrue(document.problems.isEmpty())
@@ -55,9 +55,17 @@ class BudgetTest {
         val text = "2026-13-01,Nope,5\n2026-10-01,Nope,five\n2026-10-01,Fine,5\n\"unclosed,1,2\n"
         val document = BudgetDocument.parse(text)
 
-        assertEquals(listOf(1, 2, 4), document.problems.map { it.first })
+        assertEquals(listOf(0, 1, 3), document.problems.map { it.index })
         assertEquals(BigDecimal("5.00"), document.balance)
         assertEquals(text, document.serialize())
+    }
+
+    @Test
+    fun onlyTheFirstRowCanBeAHeader() {
+        val document = BudgetDocument.parse("# notes\nDate,Description,Amount\n2026-10-01,A,-1\ndate,B,-2\n")
+
+        assertEquals(1, document.entries.size)
+        assertEquals(listOf(3), document.problems.map { it.index })
     }
 
     @Test
@@ -114,7 +122,7 @@ class BudgetTest {
     fun deletingAnEntryThatIsGoneChangesNothing(): Unit = runBlocking {
         storage.files[BudgetDocument.FILE_NAME] = "2026-10-01,A,-1\n"
         repository.reload()
-        val shown = loaded.entries.single()
+        val shown = loaded.entries.single().value
 
         storage.files[BudgetDocument.FILE_NAME] = "2026-10-01,A,-5\n"
         assertThrows(ItemGoneException::class.java) { runBlocking { repository.delete(shown, 0) } }

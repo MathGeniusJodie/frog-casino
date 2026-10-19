@@ -103,7 +103,6 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(start = 8.dp, top = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,17 +34,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,8 +54,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.jodie.frogcasino.model.BudgetDocument
@@ -68,6 +62,7 @@ import dev.jodie.frogcasino.model.BudgetLine
 import dev.jodie.frogcasino.model.Category
 import dev.jodie.frogcasino.model.Cents
 import dev.jodie.frogcasino.model.Loadable
+import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.ui.BudgetViewModel
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -91,24 +86,12 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     var adding by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // The file may have been changed by a sync client while the app was away.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reload() }
-
-    LaunchedEffect(viewModel) {
-        viewModel.messages.collect { message ->
-            val result = snackbarHostState.showSnackbar(
-                message = message.text,
-                actionLabel = message.undo?.let { "Undo" },
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) message.undo?.let(viewModel::undoDelete)
-        }
-    }
+    MessageSnackbars(viewModel.messages, snackbarHostState, viewModel::undoDelete)
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Budget", fontWeight = FontWeight.Bold) }) },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = { BalanceBar((document as? Loadable.Loaded)?.value?.balance) },
+        bottomBar = { BalanceBar(document.valueOrNull?.balance) },
         floatingActionButton = {
             // Adding is only safe once the file has been read, so it can't be overwritten.
             if (document is Loadable.Loaded) {
@@ -134,7 +117,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     }
 
     if (adding) {
-        val categories = (document as? Loadable.Loaded)?.value?.categories.orEmpty()
+        val categories = document.valueOrNull?.categories.orEmpty()
         AddEntryDialog(
             categories = categories,
             onDismiss = { adding = false },
@@ -149,15 +132,14 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
 @Composable
 private fun EntryList(document: BudgetDocument, emptyText: String, onDelete: (BudgetLine.Entry, Int) -> Unit) {
     // Newest first; entries on the same day keep the file's order, latest added on top.
-    val entries = document.lines.withIndex()
-        .mapNotNull { (index, line) -> (line as? BudgetLine.Entry)?.let { index to it } }
-        .sortedWith(compareByDescending<Pair<Int, BudgetLine.Entry>> { it.second.entry.date }.thenByDescending { it.first })
-    val problems = document.problems
+    val entries = remember(document) {
+        document.entries.sortedWith(compareByDescending<IndexedValue<BudgetLine.Entry>> { it.value.entry.date }.thenByDescending { it.index })
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-        items(problems, key = { "problem ${it.first}" }) { (lineNumber, line) ->
+        items(document.problems, key = { "problem ${it.index}" }) { (index, line) ->
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                ErrorCard(title = "Line $lineNumber is skipped: ${line.reason}", detail = line.raw)
+                ErrorCard(title = "Line ${index + 1} is skipped: ${line.reason}", detail = line.raw)
             }
         }
         if (entries.isEmpty()) {
@@ -170,7 +152,7 @@ private fun EntryList(document: BudgetDocument, emptyText: String, onDelete: (Bu
                 )
             }
         }
-        items(entries, key = { "entry ${it.first}" }) { (index, line) ->
+        items(entries, key = { "entry ${it.index}" }) { (index, line) ->
             EntryRow(line.entry, onDelete = { onDelete(line, index) })
             HorizontalDivider()
         }
@@ -216,7 +198,7 @@ private fun EntryRow(entry: BudgetEntry, onDelete: () -> Unit) {
 private fun BalanceBar(balance: BigDecimal?) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.navigationBarsPadding().padding(vertical = 16.dp),
+            modifier = Modifier.padding(vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Balance", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -238,11 +220,10 @@ private fun AddEntryDialog(categories: List<Category>, onDismiss: () -> Unit, on
     var description by rememberSaveable { mutableStateOf("") }
     var amountText by rememberSaveable { mutableStateOf("") }
     var direction by rememberSaveable { mutableStateOf(Direction.SPENT) }
-    var epochDay by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
+    var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
     var categoryText by rememberSaveable { mutableStateOf("") }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
 
-    val date = LocalDate.ofEpochDay(epochDay)
     // Typed as a size; whether it was spent or received is chosen separately.
     val amount = Cents.parse(amountText)?.takeIf { it.isPositive }
 
@@ -304,7 +285,7 @@ private fun AddEntryDialog(categories: List<Category>, onDismiss: () -> Unit, on
             confirmButton = {
                 TextButton(onClick = {
                     pickerState.selectedDateMillis?.let {
-                        epochDay = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                        date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
                     }
                     pickingDate = false
                 }) { Text("OK") }
@@ -321,9 +302,11 @@ private fun AddEntryDialog(categories: List<Category>, onDismiss: () -> Unit, on
 @Composable
 private fun CategoryField(value: String, onValueChange: (String) -> Unit, categories: List<Category>) {
     var expanded by remember { mutableStateOf(false) }
-    val suggestions = categories.filter { it.name.contains(value.trim(), ignoreCase = true) && it.name != value.trim() }
+    val typed = value.trim()
+    val suggestions = categories.filter { it.name.contains(typed, ignoreCase = true) && it.name != typed }
+    val showMenu = expanded && suggestions.isNotEmpty()
 
-    ExposedDropdownMenuBox(expanded = expanded && suggestions.isNotEmpty(), onExpandedChange = { expanded = it }) {
+    ExposedDropdownMenuBox(expanded = showMenu, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = value,
             onValueChange = {
@@ -335,7 +318,7 @@ private fun CategoryField(value: String, onValueChange: (String) -> Unit, catego
             trailingIcon = { if (categories.isNotEmpty()) ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
         )
-        ExposedDropdownMenu(expanded = expanded && suggestions.isNotEmpty(), onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = showMenu, onDismissRequest = { expanded = false }) {
             suggestions.forEach { category ->
                 DropdownMenuItem(
                     text = { Text(category.name) },

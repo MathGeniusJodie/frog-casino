@@ -23,13 +23,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import dev.jodie.frogcasino.ui.UiMessage
+import kotlinx.coroutines.flow.Flow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,4 +119,19 @@ fun ConfirmDialog(
             }
         }
     )
+}
+
+/** Shows each message as a snackbar, with Undo when it carries something to undo. */
+@Composable
+fun <U : Any> MessageSnackbars(messages: Flow<UiMessage<U>>, snackbarHostState: SnackbarHostState, onUndo: (U) -> Unit) {
+    LaunchedEffect(messages) {
+        messages.collect { message ->
+            val result = snackbarHostState.showSnackbar(
+                message = message.text,
+                actionLabel = message.undo?.let { "Undo" },
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) message.undo?.let(onUndo)
+        }
+    }
 }

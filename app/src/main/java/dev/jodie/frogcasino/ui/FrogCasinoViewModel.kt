@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.jodie.frogcasino.FrogCasinoApp
 import dev.jodie.frogcasino.model.ItemId
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Priority
@@ -22,7 +23,6 @@ import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.repository.WeekStats
 import dev.jodie.frogcasino.storage.FileStorageBackend
 import dev.jodie.frogcasino.storage.StorageBackend
-import dev.jodie.frogcasino.storage.StorageManager
 import dev.jodie.frogcasino.storage.describe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,14 +50,11 @@ sealed interface ItemAction {
     data object Delete : ItemAction
 }
 
-/** [undo] is offered as the snackbar's action. */
-data class UiMessage(val text: String, val undo: DeletedItem? = null)
-
 data class Week(val stats: WeekStats, val today: LocalDate, val isCurrentWeek: Boolean)
 
 class FrogCasinoViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val storageManager = StorageManager.get(application)
+    private val storageManager = (application as FrogCasinoApp).storage
     private val backend: () -> StorageBackend = { FileStorageBackend(storageManager.folder.value) }
     private val spinPrefs = application.getSharedPreferences("spin_credits", Context.MODE_PRIVATE)
     private val spins = SpinCredits(spinPrefs.getInt(KEY_SPINS, 0)) { spinPrefs.edit { putInt(KEY_SPINS, it) } }
@@ -65,8 +62,8 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     private val toodle = ToodleRepository(backend, doneArchive, spins, LocalDate::now)
     private val twirl = TwirlRepository(backend, spins)
 
-    private val _messages = Channel<UiMessage>(Channel.BUFFERED)
-    val messages: Flow<UiMessage> = _messages.receiveAsFlow()
+    private val _messages = Channel<UiMessage<DeletedItem>>(Channel.BUFFERED)
+    val messages: Flow<UiMessage<DeletedItem>> = _messages.receiveAsFlow()
 
     val folder: StateFlow<File> = storageManager.folder
     val lists: StateFlow<Map<Priority, Loadable<TodoDocument>>> = toodle.lists
