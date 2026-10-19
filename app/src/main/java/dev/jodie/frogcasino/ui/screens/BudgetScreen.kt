@@ -45,6 +45,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,13 +64,17 @@ import dev.jodie.frogcasino.model.BudgetEntry
 import dev.jodie.frogcasino.model.BudgetLine
 import dev.jodie.frogcasino.model.Category
 import dev.jodie.frogcasino.model.Cents
+import dev.jodie.frogcasino.model.ConfProblem
 import dev.jodie.frogcasino.model.Loadable
+import dev.jodie.frogcasino.model.RecurringBudget
 import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.ui.BudgetViewModel
+import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -110,6 +115,7 @@ private val EntryEditorSaver = Saver<EntryEditor?, ArrayList<Any>>(
 @Composable
 fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     val document by viewModel.document.collectAsStateWithLifecycle()
+    val recurring by viewModel.recurring.collectAsStateWithLifecycle()
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     var editor by rememberSaveable(stateSaver = EntryEditorSaver) { mutableStateOf<EntryEditor?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -119,7 +125,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("Budget", fontWeight = FontWeight.Bold) }) },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = { BalanceBar(document.valueOrNull?.balance) },
+        bottomBar = { BalanceBar(document.valueOrNull?.balance, recurring.valueOrNull) },
         floatingActionButton = {
             // Adding is only safe once the file has been read, so it can't be overwritten.
             if (document is Loadable.Loaded) {
@@ -137,6 +143,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
                 }
                 is Loadable.Loaded -> EntryList(
                     document = state.value,
+                    recurring = recurring,
                     emptyText = "No entries yet. They're saved in ${folder.path}/${BudgetDocument.FILE_NAME}.",
                     onEdit = { index, line -> editor = EntryEditor.Existing(index, line) },
                     onDelete = viewModel::delete,
@@ -164,6 +171,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
 @Composable
 private fun EntryList(
     document: BudgetDocument,
+    recurring: Loadable<RecurringBudget>,
     emptyText: String,
     onEdit: (Int, BudgetLine.Entry) -> Unit,
     onDelete: (BudgetLine.Entry, Int) -> Unit,
@@ -174,6 +182,19 @@ private fun EntryList(
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+        when (recurring) {
+            is Loadable.Failed -> item(key = "recurring failed") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ErrorCard(title = "Can't read ${RecurringBudget.FILE_NAME}", detail = recurring.reason)
+                }
+            }
+            is Loadable.Loaded -> items(recurring.value.problems, key = { "conf problem ${it.line}" }) { problem: ConfProblem ->
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ErrorCard(title = "${RecurringBudget.FILE_NAME} line ${problem.line} is skipped: ${problem.reason}", detail = problem.raw)
+                }
+            }
+            Loadable.Loading -> {}
+        }
         items(document.problems, key = { "problem ${it.index}" }) { (index, line) ->
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 ErrorCard(title = "Line ${index + 1} is skipped: ${line.reason}", detail = line.raw)
@@ -234,8 +255,25 @@ private fun EntryRow(entry: BudgetEntry, onEdit: () -> Unit, onDelete: () -> Uni
     }
 }
 
+/** The time now, updated every second while shown. */
 @Composable
-private fun BalanceBar(balance: BigDecimal?) {
+private fun currentTime(): Instant {
+    val now by produceState(Instant.now()) {
+        while (true) {
+            delay(1_000)
+            value = Instant.now()
+        }
+    }
+    return now
+}
+
+/** [logged] is the total of `budget.csv`; the recurring expenses spent so far are taken off it. Unknown until both are read. */
+@Composable
+private fun BalanceBar(logged: BigDecimal?, recurring: RecurringBudget?) {
+    val now = currentTime()
+    val zone = ZoneId.systemDefault()
+    val balance = if (logged != null && recurring != null) logged - recurring.spentBy(now, zone) else null
+    val monthly = recurring?.current(now.atZone(zone).toLocalDate())?.monthly
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(vertical = 16.dp),
@@ -248,6 +286,13 @@ private fun BalanceBar(balance: BigDecimal?) {
                 fontWeight = FontWeight.Bold,
                 color = if (balance != null && balance.signum() < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
+            if (monthly != null && monthly.signum() != 0) {
+                Text(
+                    text = "Recurring ${dollars(monthly)}/month",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

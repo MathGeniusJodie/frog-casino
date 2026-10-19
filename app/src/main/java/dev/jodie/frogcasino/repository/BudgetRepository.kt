@@ -4,6 +4,7 @@ import dev.jodie.frogcasino.model.BudgetDocument
 import dev.jodie.frogcasino.model.BudgetEntry
 import dev.jodie.frogcasino.model.BudgetLine
 import dev.jodie.frogcasino.model.Loadable
+import dev.jodie.frogcasino.model.RecurringBudget
 import dev.jodie.frogcasino.storage.StorageBackend
 import dev.jodie.frogcasino.storage.describe
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +30,11 @@ class BudgetRepository(
 
     val document: StateFlow<Loadable<BudgetDocument>> = _document.asStateFlow()
 
+    private val _recurring = MutableStateFlow<Loadable<RecurringBudget>>(Loadable.Loading)
+
+    /** `budget.conf`, which the app only reads. A missing file means no recurring expenses. */
+    val recurring: StateFlow<Loadable<RecurringBudget>> = _recurring.asStateFlow()
+
     /** The backend is fixed for the whole operation, so switching storage location part-way can't split it across two folders. */
     private suspend fun <T> locked(block: (StorageBackend) -> T): T =
         withContext(io) { mutex.withLock { block(storage()) } }
@@ -51,11 +57,16 @@ class BudgetRepository(
     private fun edit(backend: StorageBackend, transform: (BudgetDocument) -> BudgetDocument) =
         write(backend, transform(read(backend)))
 
-    suspend fun reload(): Unit = locked {
+    suspend fun reload(): Unit = locked { backend ->
+        // Each is published as failed, which is all a reload has to say about it.
         try {
-            read(it)
+            read(backend)
         } catch (e: IOException) {
-            // Published as failed, which is all a reload has to say about it.
+        }
+        _recurring.value = try {
+            Loadable.Loaded(RecurringBudget.parse(backend.read(RecurringBudget.FILE_NAME).orEmpty()))
+        } catch (e: IOException) {
+            Loadable.Failed(e.describe())
         }
     }
 

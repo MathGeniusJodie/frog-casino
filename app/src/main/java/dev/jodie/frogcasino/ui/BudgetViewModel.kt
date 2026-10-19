@@ -8,6 +8,7 @@ import dev.jodie.frogcasino.model.BudgetDocument
 import dev.jodie.frogcasino.model.BudgetEntry
 import dev.jodie.frogcasino.model.BudgetLine
 import dev.jodie.frogcasino.model.Loadable
+import dev.jodie.frogcasino.model.RecurringBudget
 import dev.jodie.frogcasino.repository.BudgetRepository
 import dev.jodie.frogcasino.repository.DeletedLine
 import dev.jodie.frogcasino.storage.FileStorageBackend
@@ -31,6 +32,7 @@ class BudgetViewModel(application: Application) : AndroidViewModel(application) 
 
     val folder: StateFlow<File> = storageManager.folder
     val document: StateFlow<Loadable<BudgetDocument>> = budget.document
+    val recurring: StateFlow<Loadable<RecurringBudget>> = budget.recurring
 
     init {
         // The folder can be changed from the Toodle tab's settings. The first load comes from the app resuming.
