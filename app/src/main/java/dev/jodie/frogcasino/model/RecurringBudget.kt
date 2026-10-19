@@ -14,6 +14,14 @@ import java.util.TreeMap
 /** A month is the Gregorian average, so the countdown runs at the same speed all year. */
 private val MONTH_NANOS: BigDecimal = BigDecimal.valueOf(ChronoUnit.MONTHS.duration.toNanos())
 
+/** `budget.conf` as read, where null [text] means there is no such file, which is the same as having no recurring expenses. */
+data class RecurringFile(val text: String?) {
+    val budget: RecurringBudget by lazy { RecurringBudget.parse(text.orEmpty()) }
+
+    /** What the editor starts with: the file, or [RecurringBudget.TEMPLATE] until there is one. */
+    val editableText: String get() = text ?: RecurringBudget.TEMPLATE
+}
+
 /** A line of `budget.conf` that was skipped. [line] counts from 1. */
 data class ConfProblem(val line: Int, val raw: String, val reason: String)
 
@@ -54,6 +62,28 @@ data class RecurringBudget(val periods: SortedMap<LocalDate, RecurringExpenses>,
 
     companion object {
         const val FILE_NAME = "budget.conf"
+
+        /** All comments, so saving it unchanged starts no countdown. Lines are short to fit the editor on a phone. */
+        val TEMPLATE = """
+            # Monthly expenses, taken off
+            # the balance continuously.
+            #
+            # Each [yyyy-mm-dd] section
+            # counts down from its date
+            # until the next section's.
+            # List every expense in each.
+            # Negative amounts are income.
+            #
+            # Remove the # to use these:
+            #
+            # [2026-10-01]
+            # Rent = 700
+            # Phone = 50
+            #
+            # [2027-01-01]
+            # Rent = 750
+            # Phone = 50
+            """.trimIndent() + "\n"
 
         private val HEADER = Regex("^\\[(.*)]$")
 

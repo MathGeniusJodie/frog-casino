@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -52,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,6 +70,7 @@ import dev.jodie.frogcasino.model.Cents
 import dev.jodie.frogcasino.model.ConfProblem
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.RecurringBudget
+import dev.jodie.frogcasino.model.RecurringFile
 import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.ui.BudgetViewModel
 import kotlinx.coroutines.delay
@@ -118,14 +122,25 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     val recurring by viewModel.recurring.collectAsStateWithLifecycle()
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     var editor by rememberSaveable(stateSaver = EntryEditorSaver) { mutableStateOf<EntryEditor?>(null) }
+    var editingRecurring by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     MessageSnackbars(viewModel.messages, snackbarHostState, viewModel::undoDelete)
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Budget", fontWeight = FontWeight.Bold) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Budget", fontWeight = FontWeight.Bold) },
+                actions = {
+                    // Like adding, only once the file has been read, so saving can't overwrite it unseen.
+                    IconButton(onClick = { editingRecurring = true }, enabled = recurring is Loadable.Loaded) {
+                        Icon(Icons.Default.EventRepeat, contentDescription = "Edit recurring expenses")
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = { BalanceBar(document.valueOrNull?.balance, recurring.valueOrNull) },
+        bottomBar = { BalanceBar(document.valueOrNull?.balance, recurring.valueOrNull?.budget) },
         floatingActionButton = {
             // Adding is only safe once the file has been read, so it can't be overwritten.
             if (document is Loadable.Loaded) {
@@ -152,6 +167,17 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
         }
     }
 
+    recurring.valueOrNull?.takeIf { editingRecurring }?.let { file ->
+        RecurringDialog(
+            file = file,
+            onDismiss = { editingRecurring = false },
+            onSave = { text ->
+                viewModel.saveRecurring(file, text)
+                editingRecurring = false
+            },
+        )
+    }
+
     editor?.let { open ->
         EntryDialog(
             initial = (open as? EntryEditor.Existing)?.line?.entry,
@@ -171,7 +197,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
 @Composable
 private fun EntryList(
     document: BudgetDocument,
-    recurring: Loadable<RecurringBudget>,
+    recurring: Loadable<RecurringFile>,
     emptyText: String,
     onEdit: (Int, BudgetLine.Entry) -> Unit,
     onDelete: (BudgetLine.Entry, Int) -> Unit,
@@ -188,7 +214,7 @@ private fun EntryList(
                     ErrorCard(title = "Can't read ${RecurringBudget.FILE_NAME}", detail = recurring.reason)
                 }
             }
-            is Loadable.Loaded -> items(recurring.value.problems, key = { "conf problem ${it.line}" }) { problem: ConfProblem ->
+            is Loadable.Loaded -> items(recurring.value.budget.problems, key = { "conf problem ${it.line}" }) { problem: ConfProblem ->
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     ErrorCard(title = "${RecurringBudget.FILE_NAME} line ${problem.line} is skipped: ${problem.reason}", detail = problem.raw)
                 }
@@ -291,6 +317,31 @@ private fun BalanceBar(logged: BigDecimal?, recurring: RecurringBudget?) {
                     text = "Recurring ${dollars(monthly)}/month",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** Edits `budget.conf` as plain text. [file] is kept as it was when opened, so the save can tell if it changed since. */
+@Composable
+private fun RecurringDialog(file: RecurringFile, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(file.editableText) }
+    val problems = remember(text) { RecurringBudget.parse(text).problems }
+
+    ConfirmDialog(title = "Recurring expenses", confirmLabel = "Save", onDismiss = onDismiss, onConfirm = { onSave(text) }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 420.dp),
+            )
+            problems.firstOrNull()?.let {
+                Text(
+                    text = "Line ${it.line} will be skipped: ${it.reason}" + if (problems.size > 1) " (and ${problems.size - 1} more)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
         }

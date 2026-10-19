@@ -12,7 +12,7 @@ An Android version of the todo list, prize wheel and weekly chart from [cozyui](
 
 **Budget.** A second tab with a running balance, kept in `budget.csv`. Each line is `date,description,amount[,category]`, with dates as `yyyy-mm-dd` and spending as negative amounts. Lines starting with `#`, blank lines and a `date,...` header row are ignored. The category suggestions come from the categories already in the file. A line the app can't read is shown as an error and kept as it is.
 
-Recurring expenses go in `budget.conf`, which you edit by hand. Under each `[yyyy-mm-dd]` header, list monthly expenses like `Rent = 700` (a negative amount is income). From the first header's date, the balance counts down continuously at that section's monthly total, until the next header's date, where that section's total takes over. An empty section stops the countdown. Lines starting with `#` or `;` are comments.
+Recurring expenses go in `budget.conf`. Edit it with the repeat-calendar button at the top of the Budget tab, which starts you off with a commented example, or by hand in a text editor. Under each `[yyyy-mm-dd]` header, list monthly expenses like `Rent = 700` (a negative amount is income). From the first header's date, the balance counts down continuously at that section's monthly total, until the next header's date, where that section's total takes over. An empty section stops the countdown. Lines starting with `#` or `;` are comments.
 
 ```ini
 [2026-06-25]

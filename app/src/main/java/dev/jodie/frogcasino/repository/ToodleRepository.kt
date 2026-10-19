@@ -24,7 +24,7 @@ data class DeletedItem(val priority: Priority, val items: List<TodoItem>, val po
 
 data class ClearOutcome(val cleared: Int, val errors: List<String>)
 
-class ItemGoneException : IOException("That item changed on disk. The list has been reloaded.")
+class ItemGoneException(message: String = "That item changed on disk. The list has been reloaded.") : IOException(message)
 
 /**
  * The files are the source of truth: every edit re-reads the file, applies the change to what is

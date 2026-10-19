@@ -5,6 +5,7 @@ import dev.jodie.frogcasino.model.BudgetEntry
 import dev.jodie.frogcasino.model.BudgetLine
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.RecurringBudget
+import dev.jodie.frogcasino.model.RecurringFile
 import dev.jodie.frogcasino.storage.StorageBackend
 import dev.jodie.frogcasino.storage.describe
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,10 +31,10 @@ class BudgetRepository(
 
     val document: StateFlow<Loadable<BudgetDocument>> = _document.asStateFlow()
 
-    private val _recurring = MutableStateFlow<Loadable<RecurringBudget>>(Loadable.Loading)
+    private val _recurring = MutableStateFlow<Loadable<RecurringFile>>(Loadable.Loading)
 
-    /** `budget.conf`, which the app only reads. A missing file means no recurring expenses. */
-    val recurring: StateFlow<Loadable<RecurringBudget>> = _recurring.asStateFlow()
+    /** `budget.conf`, which is only ever rewritten whole, from the editor. */
+    val recurring: StateFlow<Loadable<RecurringFile>> = _recurring.asStateFlow()
 
     /** The backend is fixed for the whole operation, so switching storage location part-way can't split it across two folders. */
     private suspend fun <T> locked(block: (StorageBackend) -> T): T =
@@ -63,11 +64,24 @@ class BudgetRepository(
             read(backend)
         } catch (e: IOException) {
         }
-        _recurring.value = try {
-            Loadable.Loaded(RecurringBudget.parse(backend.read(RecurringBudget.FILE_NAME).orEmpty()))
+        try {
+            readRecurring(backend)
         } catch (e: IOException) {
-            Loadable.Failed(e.describe())
         }
+    }
+
+    private fun readRecurring(backend: StorageBackend): RecurringFile = try {
+        RecurringFile(backend.read(RecurringBudget.FILE_NAME)).also { _recurring.value = Loadable.Loaded(it) }
+    } catch (e: IOException) {
+        _recurring.value = Loadable.Failed(e.describe())
+        throw e
+    }
+
+    /** Refuses if the file isn't [opened] any more, so an edit made elsewhere since isn't overwritten. */
+    suspend fun saveRecurring(opened: RecurringFile, text: String): Unit = locked { backend ->
+        if (readRecurring(backend) != opened) throw ItemGoneException("${RecurringBudget.FILE_NAME} changed on disk. It has been reloaded.")
+        backend.write(RecurringBudget.FILE_NAME, text)
+        _recurring.value = Loadable.Loaded(RecurringFile(text))
     }
 
     suspend fun add(entry: BudgetEntry): Unit = locked { backend -> edit(backend) { it.add(entry) } }

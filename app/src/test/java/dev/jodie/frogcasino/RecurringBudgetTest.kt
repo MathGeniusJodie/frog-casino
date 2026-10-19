@@ -5,10 +5,12 @@ import dev.jodie.frogcasino.model.Cents
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.RecurringBudget
 import dev.jodie.frogcasino.repository.BudgetRepository
+import dev.jodie.frogcasino.repository.ItemGoneException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
@@ -109,15 +111,40 @@ class RecurringBudgetTest {
         val repository = BudgetRepository({ storage }, Dispatchers.Unconfined)
 
         repository.reload()
-        assertTrue((repository.recurring.value as Loadable.Loaded).value.periods.isEmpty())
+        assertTrue((repository.recurring.value as Loadable.Loaded).value.budget.periods.isEmpty())
 
         storage.files[RecurringBudget.FILE_NAME] = "[2026-01-01]\nRent = 700\n"
         repository.reload()
-        assertEquals(1, (repository.recurring.value as Loadable.Loaded).value.periods.size)
+        assertEquals(1, (repository.recurring.value as Loadable.Loaded).value.budget.periods.size)
 
         storage.failingReads += RecurringBudget.FILE_NAME
         repository.reload()
         assertTrue(repository.recurring.value is Loadable.Failed)
         assertTrue(repository.document.value is Loadable.Loaded<BudgetDocument>)
+    }
+
+    @Test
+    fun theTemplateStartsNoCountdown() {
+        val template = RecurringBudget.parse(RecurringBudget.TEMPLATE)
+
+        assertTrue(template.periods.isEmpty())
+        assertTrue(template.problems.isEmpty())
+    }
+
+    @Test
+    fun savingCreatesTheFileButNeverOverwritesAnEditMadeElsewhere(): Unit = runBlocking {
+        val storage = FakeStorageBackend()
+        val repository = BudgetRepository({ storage }, Dispatchers.Unconfined)
+        repository.reload()
+        val opened = (repository.recurring.value as Loadable.Loaded).value
+        assertEquals(RecurringBudget.TEMPLATE, opened.editableText)
+
+        repository.saveRecurring(opened, "[2026-01-01]\nRent = 700\n")
+        assertEquals("[2026-01-01]\nRent = 700\n", storage.files[RecurringBudget.FILE_NAME])
+
+        storage.files[RecurringBudget.FILE_NAME] = "[2026-01-01]\nRent = 900\n"
+        assertThrows(ItemGoneException::class.java) { runBlocking { repository.saveRecurring(opened, "lost") } }
+        assertEquals("[2026-01-01]\nRent = 900\n", storage.files[RecurringBudget.FILE_NAME])
+        assertEquals("[2026-01-01]\nRent = 900\n", (repository.recurring.value as Loadable.Loaded).value.text)
     }
 }
