@@ -10,6 +10,8 @@ An Android version of the todo list, prize wheel and weekly chart from [cozyui](
 
 **Weekly chart.** Shows how many todos you finished each day, split by list. Tap a bar to see that day's tasks, or page back through earlier weeks.
 
+**Budget.** A second tab with a running balance, kept in `budget.csv`. Each line is `date,description,amount[,category]`, with dates as `yyyy-mm-dd` and spending as negative amounts. Lines starting with `#`, blank lines and a `date,...` header row are ignored. The category suggestions come from the categories already in the file. A line the app can't read is shown as an error and kept as it is.
+
 ## Where the files live
 
 In the app's internal storage until you type a folder path in Settings, such as your Syncthing or Obsidian folder. A folder outside the app's own needs the "all files access" permission.

@@ -57,7 +57,7 @@ data class Week(val stats: WeekStats, val today: LocalDate, val isCurrentWeek: B
 
 class FrogCasinoViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val storageManager = StorageManager(application)
+    private val storageManager = StorageManager.get(application)
     private val backend: () -> StorageBackend = { FileStorageBackend(storageManager.folder.value) }
     private val spinPrefs = application.getSharedPreferences("spin_credits", Context.MODE_PRIVATE)
     private val spins = SpinCredits(spinPrefs.getInt(KEY_SPINS, 0)) { spinPrefs.edit { putInt(KEY_SPINS, it) } }

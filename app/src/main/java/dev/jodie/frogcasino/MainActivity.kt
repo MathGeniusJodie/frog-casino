@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
-import dev.jodie.frogcasino.ui.screens.MainScreen
+import dev.jodie.frogcasino.ui.screens.AppRoot
 import dev.jodie.frogcasino.ui.theme.FrogCasinoTheme
 
 class MainActivity : ComponentActivity() {
@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             FrogCasinoTheme {
-                MainScreen()
+                AppRoot()
             }
         }
     }

@@ -19,7 +19,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Sideloaded only, so the debug key is enough. It also lets a release build install
             // over a debug one without wiping the app's data.
             signingConfig = signingConfigs.getByName("debug")
@@ -55,6 +55,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.reorderable)
+    implementation(libs.commons.csv)
 
     testImplementation(libs.junit)
 }
