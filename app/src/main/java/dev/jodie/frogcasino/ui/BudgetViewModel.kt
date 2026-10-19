@@ -49,6 +49,8 @@ class BudgetViewModel(application: Application) : AndroidViewModel(application) 
 
     fun add(entry: BudgetEntry) = launchReporting { budget.add(entry) }
 
+    fun update(line: BudgetLine.Entry, index: Int, entry: BudgetEntry) = launchReporting { budget.update(line, index, entry) }
+
     fun delete(line: BudgetLine.Entry, index: Int) = launchReporting {
         _messages.trySend(UiMessage("Deleted", undo = budget.delete(line, index)))
     }

@@ -1,5 +1,6 @@
 package dev.jodie.frogcasino.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,12 +80,38 @@ private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(F
 
 private fun dollars(amount: BigDecimal): String = DOLLARS.format(amount)
 
+/** What the entry dialog is open for. */
+private sealed interface EntryEditor {
+    data object New : EntryEditor
+
+    /** [index] is where [line] was in the file when it was tapped. */
+    data class Existing(val index: Int, val line: BudgetLine.Entry) : EntryEditor
+}
+
+/** An existing entry is saved as its index and line, and parsed again when restored. */
+private val EntryEditorSaver = Saver<EntryEditor?, ArrayList<Any>>(
+    save = { editor ->
+        when (editor) {
+            null -> null
+            EntryEditor.New -> arrayListOf()
+            is EntryEditor.Existing -> arrayListOf(editor.index, editor.line.raw)
+        }
+    },
+    restore = { saved ->
+        if (saved.isEmpty()) {
+            EntryEditor.New
+        } else {
+            (BudgetDocument.parseLine(saved[1] as String) as? BudgetLine.Entry)?.let { EntryEditor.Existing(saved[0] as Int, it) }
+        }
+    },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     val document by viewModel.document.collectAsStateWithLifecycle()
     val folder by viewModel.folder.collectAsStateWithLifecycle()
-    var adding by rememberSaveable { mutableStateOf(false) }
+    var editor by rememberSaveable(stateSaver = EntryEditorSaver) { mutableStateOf<EntryEditor?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     MessageSnackbars(viewModel.messages, snackbarHostState, viewModel::undoDelete)
@@ -95,7 +123,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
         floatingActionButton = {
             // Adding is only safe once the file has been read, so it can't be overwritten.
             if (document is Loadable.Loaded) {
-                FloatingActionButton(onClick = { adding = true }, containerColor = MaterialTheme.colorScheme.primary) {
+                FloatingActionButton(onClick = { editor = EntryEditor.New }, containerColor = MaterialTheme.colorScheme.primary) {
                     Icon(Icons.Default.Add, contentDescription = "Add entry")
                 }
             }
@@ -110,27 +138,36 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
                 is Loadable.Loaded -> EntryList(
                     document = state.value,
                     emptyText = "No entries yet. They're saved in ${folder.path}/${BudgetDocument.FILE_NAME}.",
+                    onEdit = { index, line -> editor = EntryEditor.Existing(index, line) },
                     onDelete = viewModel::delete,
                 )
             }
         }
     }
 
-    if (adding) {
-        val categories = document.valueOrNull?.categories.orEmpty()
-        AddEntryDialog(
-            categories = categories,
-            onDismiss = { adding = false },
-            onAdd = {
-                viewModel.add(it)
-                adding = false
+    editor?.let { open ->
+        EntryDialog(
+            initial = (open as? EntryEditor.Existing)?.line?.entry,
+            categories = document.valueOrNull?.categories.orEmpty(),
+            onDismiss = { editor = null },
+            onSave = { entry ->
+                when (open) {
+                    EntryEditor.New -> viewModel.add(entry)
+                    is EntryEditor.Existing -> viewModel.update(open.line, open.index, entry)
+                }
+                editor = null
             },
         )
     }
 }
 
 @Composable
-private fun EntryList(document: BudgetDocument, emptyText: String, onDelete: (BudgetLine.Entry, Int) -> Unit) {
+private fun EntryList(
+    document: BudgetDocument,
+    emptyText: String,
+    onEdit: (Int, BudgetLine.Entry) -> Unit,
+    onDelete: (BudgetLine.Entry, Int) -> Unit,
+) {
     // Newest first; entries on the same day keep the file's order, latest added on top.
     val entries = remember(document) {
         document.entries.sortedWith(compareByDescending<IndexedValue<BudgetLine.Entry>> { it.value.entry.date }.thenByDescending { it.index })
@@ -153,16 +190,19 @@ private fun EntryList(document: BudgetDocument, emptyText: String, onDelete: (Bu
             }
         }
         items(entries, key = { "entry ${it.index}" }) { (index, line) ->
-            EntryRow(line.entry, onDelete = { onDelete(line, index) })
+            EntryRow(line.entry, onEdit = { onEdit(index, line) }, onDelete = { onDelete(line, index) })
             HorizontalDivider()
         }
     }
 }
 
 @Composable
-private fun EntryRow(entry: BudgetEntry, onDelete: () -> Unit) {
+private fun EntryRow(entry: BudgetEntry, onEdit: () -> Unit, onDelete: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Edit", onClick = onEdit)
+            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -216,26 +256,29 @@ private enum class Direction(val label: String) { SPENT("Spent"), RECEIVED("Rece
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddEntryDialog(categories: List<Category>, onDismiss: () -> Unit, onAdd: (BudgetEntry) -> Unit) {
-    var description by rememberSaveable { mutableStateOf("") }
-    var amountText by rememberSaveable { mutableStateOf("") }
-    var direction by rememberSaveable { mutableStateOf(Direction.SPENT) }
-    var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
-    var categoryText by rememberSaveable { mutableStateOf("") }
+/** Adds a new entry, or edits [initial] if there is one. */
+private fun EntryDialog(initial: BudgetEntry?, categories: List<Category>, onDismiss: () -> Unit, onSave: (BudgetEntry) -> Unit) {
+    var description by rememberSaveable { mutableStateOf(initial?.description.orEmpty()) }
+    var amountText by rememberSaveable { mutableStateOf(initial?.amount?.absolute?.toString().orEmpty()) }
+    var direction by rememberSaveable {
+        mutableStateOf(if (initial != null && initial.amount.isPositive) Direction.RECEIVED else Direction.SPENT)
+    }
+    var date by rememberSaveable { mutableStateOf(initial?.date ?: LocalDate.now()) }
+    var categoryText by rememberSaveable { mutableStateOf(initial?.category?.name.orEmpty()) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
 
     // Typed as a size; whether it was spent or received is chosen separately.
     val amount = Cents.parse(amountText)?.takeIf { it.isPositive }
 
     ConfirmDialog(
-        title = "New entry",
-        confirmLabel = "Add",
+        title = if (initial == null) "New entry" else "Edit entry",
+        confirmLabel = if (initial == null) "Add" else "Save",
         confirmEnabled = amount != null && description.isNotBlank(),
         onDismiss = onDismiss,
         onConfirm = {
             if (amount != null) {
                 val signed = if (direction == Direction.SPENT) -amount else amount
-                onAdd(BudgetEntry.of(date, description, signed, Category.of(categoryText)))
+                onSave(BudgetEntry.of(date, description, signed, Category.of(categoryText)))
             }
         },
     ) {

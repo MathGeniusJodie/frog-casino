@@ -16,6 +16,8 @@ private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
 value class Cents(val value: Long) {
     val isPositive: Boolean get() = value > 0
 
+    val absolute: Cents get() = if (value < 0) -this else this
+
     operator fun unaryMinus(): Cents = Cents(Math.negateExact(value))
 
     fun toBigDecimal(): BigDecimal = BigDecimal.valueOf(value, 2)
@@ -120,6 +122,8 @@ data class BudgetDocument(val lines: List<BudgetLine>, private val lineSeparator
     /** Where [line] is now: at [expectedIndex] unless the file changed, or null if it is gone. */
     fun indexOf(line: BudgetLine, expectedIndex: Int): Int? =
         if (lines.getOrNull(expectedIndex) == line) expectedIndex else lines.indexOf(line).takeIf { it >= 0 }
+
+    fun replaceAt(index: Int, line: BudgetLine): BudgetDocument = copy(lines = lines.toMutableList().apply { set(index, line) })
 
     fun removeAt(index: Int): BudgetDocument = copy(lines = lines.toMutableList().apply { removeAt(index) })
 

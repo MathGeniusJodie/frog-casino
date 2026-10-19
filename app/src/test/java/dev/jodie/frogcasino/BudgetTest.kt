@@ -119,6 +119,28 @@ class BudgetTest {
     }
 
     @Test
+    fun editingRewritesOnlyThatLine(): Unit = runBlocking {
+        storage.files[BudgetDocument.FILE_NAME] = "# keep\n2026-10-01 , A , -1\n2026-10-02,B,-2\n"
+        repository.reload()
+        val (index, shown) = loaded.entries.first()
+
+        repository.update(shown, index, entry("A, again", "-1.5", category = "Food", date = "2026-10-03"))
+
+        assertEquals("# keep\n2026-10-03,\"A, again\",-1.50,Food\n2026-10-02,B,-2\n", file)
+    }
+
+    @Test
+    fun savingAnUnchangedEntryKeepsItsLineAsWritten(): Unit = runBlocking {
+        storage.files[BudgetDocument.FILE_NAME] = "2026-10-01 , A , -1\n"
+        repository.reload()
+        val (index, shown) = loaded.entries.single()
+
+        repository.update(shown, index, shown.entry)
+
+        assertEquals("2026-10-01 , A , -1\n", file)
+    }
+
+    @Test
     fun deletingAnEntryThatIsGoneChangesNothing(): Unit = runBlocking {
         storage.files[BudgetDocument.FILE_NAME] = "2026-10-01,A,-1\n"
         repository.reload()

@@ -61,6 +61,13 @@ class BudgetRepository(
 
     suspend fun add(entry: BudgetEntry): Unit = locked { backend -> edit(backend) { it.add(entry) } }
 
+    /** Only the edited line is rewritten, and not even that if nothing about the entry changed. */
+    suspend fun update(line: BudgetLine.Entry, index: Int, entry: BudgetEntry): Unit = locked { backend ->
+        val document = read(backend)
+        val at = document.indexOf(line, index) ?: throw ItemGoneException()
+        if (entry != line.entry) write(backend, document.replaceAt(at, BudgetLine.Entry(entry, entry.toCsv())))
+    }
+
     /** [index] is where the line was when it was shown; it is looked for elsewhere if the file has changed since. */
     suspend fun delete(line: BudgetLine.Entry, index: Int): DeletedLine = locked { backend ->
         val document = read(backend)
