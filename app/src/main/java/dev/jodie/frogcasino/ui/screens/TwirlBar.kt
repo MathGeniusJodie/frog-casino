@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -185,12 +186,16 @@ private fun Counter(value: String, label: String, modifier: Modifier = Modifier,
         modifier = modifier.padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val style = MaterialTheme.typography.titleLarge
+        // Shrinks rather than wrapping, since a wrapped value would lose its number to maxLines.
         Text(
             text = value,
-            style = MaterialTheme.typography.titleLarge,
+            style = style,
             fontWeight = FontWeight.ExtraBold,
             color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(maxFontSize = style.fontSize)
         )
         Text(
             text = label,
