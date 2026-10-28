@@ -1,6 +1,7 @@
 package dev.jodie.frogcasino.storage
 
 import android.content.Context
+import android.os.Environment
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +12,11 @@ import java.io.File
 class StorageManager(context: Context) {
     private val prefs = context.getSharedPreferences("frog_casino_prefs", Context.MODE_PRIVATE)
 
-    val defaultFolder = File(context.filesDir, "toodle")
+    /** The synced vault folder, so the files reach other devices. Needs all-files access. */
+    val defaultFolder = File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+        "RemoteVault/✅ Toodle"
+    )
 
     private val _folder = MutableStateFlow(prefs.getString(KEY_FOLDER, null)?.let(::File) ?: defaultFolder)
     val folder: StateFlow<File> = _folder.asStateFlow()

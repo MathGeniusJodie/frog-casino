@@ -39,7 +39,7 @@ fun SettingsScreen(viewModel: FrogCasinoViewModel) {
             // Some devices only offer the list of all apps.
             context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         }
-        viewModel.notify("Allow access to all files, then tap Set again")
+        viewModel.notify("Allow access to all files, then tap the button again")
     }
 
     ScreenScaffold(title = "Settings") { innerPadding ->
@@ -71,7 +71,7 @@ fun SettingsScreen(viewModel: FrogCasinoViewModel) {
                     value = pathInput,
                     onValueChange = { pathInput = it },
                     label = { Text("Folder path") },
-                    placeholder = { Text("/sdcard/Documents/Toodle") },
+                    placeholder = { Text(viewModel.defaultFolder.path) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -96,12 +96,18 @@ fun SettingsScreen(viewModel: FrogCasinoViewModel) {
             )
 
             OutlinedButton(
-                onClick = { viewModel.useDefaultFolder() },
+                onClick = {
+                    if (Environment.isExternalStorageManager()) {
+                        viewModel.useDefaultFolder()
+                    } else {
+                        requestAllFilesAccess()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Restore, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Use Internal App Storage")
+                Text("Use Default Folder")
             }
         }
     }

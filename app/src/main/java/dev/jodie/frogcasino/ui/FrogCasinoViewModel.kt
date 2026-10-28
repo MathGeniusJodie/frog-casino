@@ -66,6 +66,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     val messages: Flow<UiMessage<DeletedItem>> = _messages.receiveAsFlow()
 
     val folder: StateFlow<File> = storageManager.folder
+    val defaultFolder: File = storageManager.defaultFolder
     val lists: StateFlow<Map<Priority, Loadable<TodoDocument>>> = toodle.lists
     val points: StateFlow<Loadable<Long>> = twirl.points
 
