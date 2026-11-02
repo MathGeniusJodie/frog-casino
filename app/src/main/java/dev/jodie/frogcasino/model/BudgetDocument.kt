@@ -61,8 +61,8 @@ data class BudgetEntry private constructor(
 ) {
     override fun toString(): String = toCsv()
 
-    /** Always starts with the date's digit, so it can't be mistaken for a comment. */
-    fun toCsv(): String = FORMAT.format(*listOfNotNull(date.toString(), description, amount.toString(), category?.name).toTypedArray())
+    /** A description starting with `#` is quoted by Commons CSV, so the line can't be mistaken for a comment. */
+    fun toCsv(): String = FORMAT.format(*listOfNotNull(description, amount.toString(), date.toString(), category?.name).toTypedArray())
 
     companion object {
         fun of(date: LocalDate, description: String, amount: Cents, category: Category?) =
@@ -84,7 +84,7 @@ sealed interface BudgetLine {
 }
 
 /**
- * A `budget.csv`: one `date,description,amount[,category]` entry per line, with dates as
+ * A `budget.csv`: one `description,amount,date[,category]` entry per line, with dates as
  * `yyyy-mm-dd`. Lines starting with `#` are comments.
  *
  * Commons CSV parses each line, but the file is split into lines here rather than handed to it
@@ -132,7 +132,7 @@ data class BudgetDocument(val lines: List<BudgetLine>, private val lineSeparator
 
     companion object {
         const val FILE_NAME = "budget.csv"
-        const val HEADER_COMMENT = "# date,description,amount,category"
+        const val HEADER_COMMENT = "# description,amount,date,category"
 
         fun parse(text: String): BudgetDocument {
             val separator = if ("\r\n" in text) "\r\n" else "\n"
@@ -157,15 +157,16 @@ data class BudgetDocument(val lines: List<BudgetLine>, private val lineSeparator
             } catch (e: UncheckedIOException) {
                 return BudgetLine.Invalid(raw, "Isn't valid CSV")
             }
-            if (headerAllowed && fields.first().equals("date", ignoreCase = true)) return BudgetLine.Ignored(raw)
-            if (fields.size !in 3..4) return BudgetLine.Invalid(raw, "Has ${fields.size} fields instead of date,description,amount[,category]")
+            // Recognised by its date column, whatever the description column is called.
+            if (headerAllowed && fields.getOrNull(2).equals("date", ignoreCase = true)) return BudgetLine.Ignored(raw)
+            if (fields.size !in 3..4) return BudgetLine.Invalid(raw, "Has ${fields.size} fields instead of description,amount,date[,category]")
+            val amount = Cents.parse(fields[1]) ?: return BudgetLine.Invalid(raw, "\"${fields[1]}\" isn't a dollar amount")
             val date = try {
-                LocalDate.parse(fields[0])
+                LocalDate.parse(fields[2])
             } catch (e: DateTimeParseException) {
-                return BudgetLine.Invalid(raw, "\"${fields[0]}\" isn't a yyyy-mm-dd date")
+                return BudgetLine.Invalid(raw, "\"${fields[2]}\" isn't a yyyy-mm-dd date")
             }
-            val amount = Cents.parse(fields[2]) ?: return BudgetLine.Invalid(raw, "\"${fields[2]}\" isn't a dollar amount")
-            return BudgetLine.Entry(BudgetEntry.of(date, fields[1], amount, Category.of(fields.getOrNull(3))), raw)
+            return BudgetLine.Entry(BudgetEntry.of(date, fields[0], amount, Category.of(fields.getOrNull(3))), raw)
         }
     }
 }
