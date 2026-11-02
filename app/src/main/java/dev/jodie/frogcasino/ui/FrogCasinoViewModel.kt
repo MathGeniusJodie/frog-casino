@@ -26,13 +26,12 @@ import dev.jodie.frogcasino.storage.StorageBackend
 import dev.jodie.frogcasino.storage.describe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -62,8 +61,13 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     private val toodle = ToodleRepository(backend, doneArchive, spins, LocalDate::now)
     private val twirl = TwirlRepository(backend, spins)
 
-    private val _messages = Channel<UiMessage<DeletedItem>>(Channel.BUFFERED)
-    val messages: Flow<UiMessage<DeletedItem>> = _messages.receiveAsFlow()
+    private val _problem = MutableStateFlow<String?>(null)
+    /** Something that went wrong, shown until dismissed or replaced by the next one. */
+    val problem: StateFlow<String?> = _problem.asStateFlow()
+
+    private val _lastDeleted = MutableStateFlow<DeletedItem?>(null)
+    /** What Undo puts back: the latest deletion, until it is undone or the folder changes. */
+    val lastDeleted: StateFlow<DeletedItem?> = _lastDeleted.asStateFlow()
 
     val folder: StateFlow<File> = storageManager.folder
     val defaultFolder: File = storageManager.defaultFolder
@@ -105,15 +109,19 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun <T> Flow<T>.eagerly(initial: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, initial)
 
-    fun notify(text: String, undo: DeletedItem? = null) {
-        _messages.trySend(UiMessage(text, undo))
+    fun report(problem: String) {
+        _problem.value = problem
+    }
+
+    fun dismissProblem() {
+        _problem.value = null
     }
 
     private fun launchReporting(block: suspend () -> Unit) = viewModelScope.launch {
         try {
             block()
         } catch (e: IOException) {
-            notify(e.describe())
+            report(e.describe())
         }
     }
 
@@ -169,7 +177,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
                 // The note was changed elsewhere while it was being edited. The edit has nothing
                 // left to be saved onto, so it is kept as a note of its own rather than dropped.
                 toodle.addNote(priority, text)
-                notify("That note changed on disk, so your edit was added as a new note")
+                report("That note changed on disk, so your edit was added as a new note")
             }
         }
     }
@@ -177,19 +185,26 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     fun onItemAction(priority: Priority, id: ItemId, action: ItemAction) = launchReporting {
         when (action) {
             is ItemAction.Move -> toodle.move(priority, id, action.place)
-            is ItemAction.ChangePriority -> {
-                toodle.changePriority(priority, id, action.priority)
-                notify("Moved to ${action.priority.emoji} ${action.priority.displayName}")
-            }
+            is ItemAction.ChangePriority -> toodle.changePriority(priority, id, action.priority)
             ItemAction.Convert -> toodle.convert(priority, id)
-            ItemAction.Delete -> {
-                val deleted = toodle.delete(priority, id)
-                notify("Deleted", undo = deleted)
-            }
+            ItemAction.Delete -> _lastDeleted.value = toodle.delete(priority, id)
         }
     }
 
-    fun undoDelete(deleted: DeletedItem) = launchReporting { toodle.restore(deleted) }
+    fun undoDelete() {
+        val deleted = _lastDeleted.value ?: return
+        // Cleared first, so a second tap can't restore it twice.
+        _lastDeleted.value = null
+        launchReporting {
+            try {
+                toodle.restore(deleted)
+            } catch (e: IOException) {
+                // Still undoable, unless something else was deleted meanwhile.
+                _lastDeleted.compareAndSet(null, deleted)
+                throw e
+            }
+        }
+    }
 
     /**
      * The segment to spin the wheel to, or null if it can't be spun now. Nothing is spent until
@@ -198,23 +213,18 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     fun startSpin(): WheelSegment? = when {
         points.value is Loadable.Loading -> null
         points.value is Loadable.Failed -> {
-            notify("Spins are disabled until ${TwirlRepository.FILE_NAME} can be read")
+            report("Spins are disabled until ${TwirlRepository.FILE_NAME} can be read")
             null
         }
         spinCredits.value == 0 -> {
-            notify(NO_SPINS)
+            report(NO_SPINS)
             null
         }
         else -> WheelSegment.entries.random()
     }
 
     fun spin(segment: WheelSegment) = launchReporting {
-        if (twirl.spin(segment) == null) {
-            notify(NO_SPINS)
-        } else {
-            lastSegment = segment
-            notify("Won +${segment.points} frogpoints!")
-        }
+        if (twirl.spin(segment) == null) report(NO_SPINS) else lastSegment = segment
     }
 
     fun setPoints(total: Long) = launchReporting { twirl.setTotal(total) }
@@ -232,7 +242,8 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun select(folder: File) {
         storageManager.select(folder)
-        notify("Using $folder")
+        // What was deleted belongs to the old folder.
+        _lastDeleted.value = null
         reloadAll()
     }
 
@@ -241,7 +252,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     fun useFolder(path: String) = viewModelScope.launch {
         val folder = File(path)
         val isDirectory = withContext(Dispatchers.IO) { folder.isDirectory }
-        if (isDirectory) select(folder) else notify("$path is not an existing folder")
+        if (isDirectory) select(folder) else report("$path is not an existing folder")
     }
 
     private companion object {

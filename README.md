@@ -4,13 +4,13 @@ An Android version of the todo list, prize wheel and weekly chart from [cozyui](
 
 ## What it does
 
-**Todos.** Four lists, one file each: `toodle_urgent.md`, `toodle_frog.md`, `toodle_normal.md` and `toodle_snail.md`. Lines like `- [ ] buy milk` are todos; anything else is shown as a note and left untouched. Checking a todo also logs it in `toodle_done/YYYY-MM-DD_<list>.md`. You can roll a die to pick a task for you, and undo a delete.
+**Todos.** Four lists, one file each: `toodle_urgent.md`, `toodle_frog.md`, `toodle_normal.md` and `toodle_snail.md`. Lines like `- [ ] buy milk` are todos; anything else is shown as a note and left untouched. Checking a todo also logs it in `toodle_done/YYYY-MM-DD_<list>.md`. You can roll a die to pick a task for you, and undo the last delete with the Undo button next to the tabs.
 
 **Prize wheel.** Checking an Urgent or Frog todo earns a spin. Each spin wins 1, 2, 4, 8, 16 or 100 frogpoints, added to the total in `frogpoints.md`.
 
 **Weekly chart.** Shows how many todos you finished each day, split by list. Tap a bar to see that day's tasks, or page back through earlier weeks.
 
-**Budget.** A second tab with a running balance, kept in `budget.csv`. Each line is `date,description,amount[,category]`, with dates as `yyyy-mm-dd` and spending as negative amounts. Lines starting with `#`, blank lines and a `date,...` header row are ignored. The category suggestions come from the categories already in the file. A line the app can't read is shown as an error and kept as it is.
+**Budget.** A second tab with a running balance, kept in `budget.csv`. Each line is `description,amount,date[,category]`, with dates as `yyyy-mm-dd` and spending as negative amounts. Lines starting with `#`, blank lines and a header row (one whose third field is `date`) are ignored. The category suggestions come from the categories already in the file. A line the app can't read is shown as an error and kept as it is.
 
 Recurring expenses go in `budget.conf`. Edit it with the repeat-calendar button at the top of the Budget tab, which starts you off with a commented example, or by hand in a text editor. Under each `[yyyy-mm-dd]` header, list monthly expenses like `Rent = 700` (a negative amount is income). From the first header's date, the balance counts down continuously at that section's monthly total, until the next header's date, where that section's total takes over. An empty section stops the countdown. Lines starting with `#` or `;` are comments.
 

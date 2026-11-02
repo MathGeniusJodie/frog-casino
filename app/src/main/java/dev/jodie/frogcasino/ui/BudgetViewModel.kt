@@ -13,11 +13,10 @@ import dev.jodie.frogcasino.repository.BudgetRepository
 import dev.jodie.frogcasino.repository.DeletedLine
 import dev.jodie.frogcasino.storage.FileStorageBackend
 import dev.jodie.frogcasino.storage.describe
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
@@ -27,8 +26,13 @@ class BudgetViewModel(application: Application) : AndroidViewModel(application) 
     private val storageManager = (application as FrogCasinoApp).storage
     private val budget = BudgetRepository({ FileStorageBackend(storageManager.folder.value) })
 
-    private val _messages = Channel<UiMessage<DeletedLine>>(Channel.BUFFERED)
-    val messages: Flow<UiMessage<DeletedLine>> = _messages.receiveAsFlow()
+    private val _problem = MutableStateFlow<String?>(null)
+    /** Something that went wrong, shown until dismissed or replaced by the next one. */
+    val problem: StateFlow<String?> = _problem.asStateFlow()
+
+    private val _lastDeleted = MutableStateFlow<DeletedLine?>(null)
+    /** What Undo puts back: the latest deletion, until it is undone or the folder changes. */
+    val lastDeleted: StateFlow<DeletedLine?> = _lastDeleted.asStateFlow()
 
     val folder: StateFlow<File> = storageManager.folder
     val document: StateFlow<Loadable<BudgetDocument>> = budget.document
@@ -36,14 +40,20 @@ class BudgetViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         // The folder can be changed from the Toodle tab's settings. The first load comes from the app resuming.
-        viewModelScope.launch { storageManager.folder.drop(1).collect { budget.reload() } }
+        viewModelScope.launch {
+            storageManager.folder.drop(1).collect {
+                // What was deleted belongs to the old folder.
+                _lastDeleted.value = null
+                budget.reload()
+            }
+        }
     }
 
     private fun launchReporting(block: suspend () -> Unit) = viewModelScope.launch {
         try {
             block()
         } catch (e: IOException) {
-            _messages.trySend(UiMessage(e.describe()))
+            _problem.value = e.describe()
         }
     }
 
@@ -54,10 +64,27 @@ class BudgetViewModel(application: Application) : AndroidViewModel(application) 
     fun update(line: BudgetLine.Entry, index: Int, entry: BudgetEntry) = launchReporting { budget.update(line, index, entry) }
 
     fun delete(line: BudgetLine.Entry, index: Int) = launchReporting {
-        _messages.trySend(UiMessage("Deleted", undo = budget.delete(line, index)))
+        _lastDeleted.value = budget.delete(line, index)
     }
 
     fun saveRecurring(opened: RecurringFile, text: String) = launchReporting { budget.saveRecurring(opened, text) }
 
-    fun undoDelete(deleted: DeletedLine) = launchReporting { budget.restore(deleted) }
+    fun dismissProblem() {
+        _problem.value = null
+    }
+
+    fun undoDelete() {
+        val deleted = _lastDeleted.value ?: return
+        // Cleared first, so a second tap can't restore it twice.
+        _lastDeleted.value = null
+        launchReporting {
+            try {
+                budget.restore(deleted)
+            } catch (e: IOException) {
+                // Still undoable, unless something else was deleted meanwhile.
+                _lastDeleted.compareAndSet(null, deleted)
+                throw e
+            }
+        }
+    }
 }

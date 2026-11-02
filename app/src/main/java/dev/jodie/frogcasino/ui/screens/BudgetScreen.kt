@@ -37,8 +37,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,23 +121,25 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     var editor by rememberSaveable(stateSaver = EntryEditorSaver) { mutableStateOf<EntryEditor?>(null) }
     var editingRecurring by rememberSaveable { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    MessageSnackbars(viewModel.messages, snackbarHostState, viewModel::undoDelete)
+    val problem by viewModel.problem.collectAsStateWithLifecycle()
+    val lastDeleted by viewModel.lastDeleted.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Budget", fontWeight = FontWeight.Bold) },
-                actions = {
-                    // Like adding, only once the file has been read, so saving can't overwrite it unseen.
-                    IconButton(onClick = { editingRecurring = true }, enabled = recurring is Loadable.Loaded) {
-                        Icon(Icons.Default.EventRepeat, contentDescription = "Edit recurring expenses")
-                    }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Budget", fontWeight = FontWeight.Bold) },
+                    actions = {
+                        UndoButton(enabled = lastDeleted != null, onUndo = viewModel::undoDelete)
+                        // Like adding, only once the file has been read, so saving can't overwrite it unseen.
+                        IconButton(onClick = { editingRecurring = true }, enabled = recurring is Loadable.Loaded) {
+                            Icon(Icons.Default.EventRepeat, contentDescription = "Edit recurring expenses")
+                        }
+                    },
+                )
+                ProblemRow(problem, onDismiss = viewModel::dismissProblem)
+            }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = { BalanceBar(document.valueOrNull?.balance, recurring.valueOrNull?.budget) },
         floatingActionButton = {
             // Adding is only safe once the file has been read, so it can't be overwritten.

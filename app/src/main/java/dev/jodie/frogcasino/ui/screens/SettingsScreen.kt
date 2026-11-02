@@ -39,7 +39,7 @@ fun SettingsScreen(viewModel: FrogCasinoViewModel) {
             // Some devices only offer the list of all apps.
             context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         }
-        viewModel.notify("Allow access to all files, then tap the button again")
+        viewModel.report("Allow access to all files, then tap the button again")
     }
 
     ScreenScaffold(title = "Settings") { innerPadding ->
