@@ -143,6 +143,9 @@ private fun TodoList(
             ReorderableItem(reorderState, key = item.id.value, enabled = places == null || item.id in places) { isDragging ->
                 val siblings = shown.siblings(item.id).orEmpty()
                 val place = siblings.indexOf(item.id)
+                // The handle's gesture detector keeps the callbacks it started with, so it reads
+                // the place through this; otherwise a second drag starts from where the first began.
+                val currentPlace by rememberUpdatedState(place)
                 fun moveAction(label: String, to: Int) = CustomAccessibilityAction(label) {
                     viewModel.onItemAction(priority, item.id, ItemAction.Move(to))
                     true
@@ -151,7 +154,7 @@ private fun TodoList(
                     .draggableHandle(
                         onDragStarted = {
                             haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                            drag = Drag(item.id, place)
+                            drag = Drag(item.id, currentPlace)
                         },
                         onDragStopped = {
                             haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
