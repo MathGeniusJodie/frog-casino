@@ -1,8 +1,6 @@
 package dev.jodie.frogcasino.ui
 
 import android.app.Application
-import android.content.Context
-import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jodie.frogcasino.FrogCasinoApp
@@ -17,7 +15,6 @@ import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.DeletedItem
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.ItemGoneException
-import dev.jodie.frogcasino.repository.SpinCredits
 import dev.jodie.frogcasino.repository.ToodleRepository
 import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.repository.WeekStats
@@ -55,11 +52,9 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     private val storageManager = (application as FrogCasinoApp).storage
     private val backend: () -> StorageBackend = { FileStorageBackend(storageManager.folder.value) }
-    private val spinPrefs = application.getSharedPreferences("spin_credits", Context.MODE_PRIVATE)
-    private val spins = SpinCredits(spinPrefs.getInt(KEY_SPINS, 0)) { spinPrefs.edit { putInt(KEY_SPINS, it) } }
     private val doneArchive = DoneArchive(backend)
-    private val toodle = ToodleRepository(backend, doneArchive, spins, LocalDate::now)
-    private val twirl = TwirlRepository(backend, spins)
+    private val toodle = ToodleRepository(backend, doneArchive, LocalDate::now)
+    private val twirl = TwirlRepository(backend)
 
     private val _problem = MutableStateFlow<String?>(null)
     /** Something that went wrong, shown until dismissed or replaced by the next one. */
@@ -74,7 +69,9 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     val lists: StateFlow<Map<Priority, Loadable<TodoDocument>>> = toodle.lists
     val points: StateFlow<Loadable<Long>> = twirl.points
 
-    val spinCredits: StateFlow<Int> = spins.state
+    private val _spin = MutableStateFlow<Spin?>(null)
+    /** The spin the wheel is turning for, until it stops. */
+    val spin: StateFlow<Spin?> = _spin.asStateFlow()
 
     /** Where the wheel last stopped, so a recreated wheel starts there rather than jumping. */
     var lastSegment: WheelSegment? = null
@@ -102,6 +99,14 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
                     Loadable.Loaded(Week(WeekStats(days), today, isCurrentWeek = offset == 0L))
                 }
         }
+    }.eagerly(Loadable.Loading)
+
+    /**
+     * [points] without the win of the spin still turning. The win is saved as soon as the spin
+     * starts, so it can't be lost by closing the app, but only shown once the wheel stops on it.
+     */
+    val shownPoints: StateFlow<Loadable<Long>> = combine(points, spin) { points, spin ->
+        if (points is Loadable.Loaded && spin != null) Loadable.Loaded(points.value - spin.segment.points) else points
     }.eagerly(Loadable.Loading)
 
     private var reloadJob: Job? = null
@@ -153,12 +158,25 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     fun addNote(priority: Priority, text: String) = launchReporting { toodle.addNote(priority, text) }
 
     fun setChecked(priority: Priority, id: ItemId, checked: Boolean) = launchReporting {
-        try {
+        val earnedSpin = try {
             toodle.setChecked(priority, id, checked)
         } finally {
             // Checking writes to today's done file, which the tally and the chart read.
             if (checked) loadArchive()
         }
+        if (earnedSpin) startSpin()
+    }
+
+    /** Replacing a spin still turning shows its win straight away, since that was saved when it started. */
+    private suspend fun startSpin() {
+        val segment = WheelSegment.entries.random()
+        twirl.win(segment)
+        _spin.value = Spin(segment)
+    }
+
+    /** Called by the wheel when it stops on [spin]. A spin that was replaced in the meantime is ignored. */
+    fun spinStopped(spin: Spin) {
+        if (_spin.compareAndSet(spin, null)) lastSegment = spin.segment
     }
 
     fun updateTodo(priority: Priority, id: ItemId, text: String, newPriority: Priority) =
@@ -206,27 +224,6 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /**
-     * The segment to spin the wheel to, or null if it can't be spun now. Nothing is spent until
-     * the wheel stops and [spin] is called.
-     */
-    fun startSpin(): WheelSegment? = when {
-        points.value is Loadable.Loading -> null
-        points.value is Loadable.Failed -> {
-            report("Spins are disabled until ${TwirlRepository.FILE_NAME} can be read")
-            null
-        }
-        spinCredits.value == 0 -> {
-            report(NO_SPINS)
-            null
-        }
-        else -> WheelSegment.entries.random()
-    }
-
-    fun spin(segment: WheelSegment) = launchReporting {
-        if (twirl.spin(segment) == null) report(NO_SPINS) else lastSegment = segment
-    }
-
     fun setPoints(total: Long) = launchReporting { twirl.setTotal(total) }
 
     fun previousWeek() {
@@ -254,12 +251,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
         val isDirectory = withContext(Dispatchers.IO) { folder.isDirectory }
         if (isDirectory) select(folder) else report("$path is not an existing folder")
     }
-
-    private companion object {
-        const val KEY_SPINS = "spin_credits"
-
-        val NO_SPINS = "No spins left. Complete " +
-                Priority.entries.filter { it.earnsSpin }.joinToString(" or ") { it.displayName } +
-                " todos to earn more."
-    }
 }
+
+/** Not a data class: each spin is its own, even when two land on the same segment. */
+class Spin(val segment: WheelSegment)

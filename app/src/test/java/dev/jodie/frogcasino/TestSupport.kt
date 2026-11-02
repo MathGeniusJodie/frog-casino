@@ -5,7 +5,6 @@ import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.DoneArchive
-import dev.jodie.frogcasino.repository.SpinCredits
 import dev.jodie.frogcasino.repository.ToodleRepository
 import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.storage.StorageBackend
@@ -36,9 +35,7 @@ class FakeStorageBackend : StorageBackend {
 class TestApp(val storage: FakeStorageBackend = FakeStorageBackend()) {
     var today: LocalDate = LocalDate.of(2026, 9, 9) // a Wednesday
 
-    var savedSpins = 0
-    val spins = SpinCredits(initial = 0) { savedSpins = it }
     val doneArchive = DoneArchive({ storage }, Dispatchers.Unconfined)
-    val toodle = ToodleRepository({ storage }, doneArchive, spins, { today }, Dispatchers.Unconfined)
-    val twirl = TwirlRepository({ storage }, spins, Dispatchers.Unconfined)
+    val toodle = ToodleRepository({ storage }, doneArchive, { today }, Dispatchers.Unconfined)
+    val twirl = TwirlRepository({ storage }, Dispatchers.Unconfined)
 }

@@ -14,11 +14,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-data class SpinResult(val segment: WheelSegment, val newTotal: Long)
-
 class TwirlRepository(
     private val storage: () -> StorageBackend,
-    private val spins: SpinCredits,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutex = Mutex()
@@ -54,20 +51,11 @@ class TwirlRepository(
 
     suspend fun reload(): Unit = locked { read(it) }
 
-    /** The total is re-read first so points earned on another device aren't overwritten. */
-    suspend fun spin(segment: WheelSegment): SpinResult? = locked { backend ->
+    /** Adds [segment]'s points. The total is re-read first so points earned on another device aren't overwritten. */
+    suspend fun win(segment: WheelSegment): Unit = locked { backend ->
         val state = read(backend)
-        if (state !is Loadable.Loaded) throw IOException("Can't read the frogpoints total, so nothing was added")
-        if (!spins.consume()) return@locked null
-        val newTotal = state.value + segment.points
-        try {
-            write(backend, newTotal)
-        } catch (e: IOException) {
-            // The spin won nothing, so it is given back.
-            spins.earn()
-            throw e
-        }
-        SpinResult(segment, newTotal)
+        if (state !is Loadable.Loaded) throw IOException("Can't read the frogpoints total, so the spin's ${segment.points} points weren't added")
+        write(backend, state.value + segment.points)
     }
 
     suspend fun setTotal(total: Long): Unit = locked { write(it, total) }

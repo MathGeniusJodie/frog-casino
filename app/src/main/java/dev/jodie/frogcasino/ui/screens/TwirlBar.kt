@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -27,7 +26,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -71,31 +69,27 @@ private fun restAngle(segment: WheelSegment): Float =
 @Composable
 fun TwirlBar(viewModel: FrogCasinoViewModel) {
     val points by viewModel.points.collectAsStateWithLifecycle()
-    val spinCredits by viewModel.spinCredits.collectAsStateWithLifecycle()
+    val shownPoints by viewModel.shownPoints.collectAsStateWithLifecycle()
+    val spin by viewModel.spin.collectAsStateWithLifecycle()
     val doneToday by viewModel.doneToday.collectAsStateWithLifecycle()
 
     val haptic = LocalHapticFeedback.current
     var showEditPointsDialog by rememberSaveable { mutableStateOf(false) }
 
-    // The segment the wheel is turning towards. The win is only saved once it stops, so a spin
-    // that is abandoned, say by the activity being recreated, costs nothing.
-    var spinningTo by remember { mutableStateOf<WheelSegment?>(null) }
-    val isSpinning = spinningTo != null
     val rotation = remember { Animatable(viewModel.lastSegment?.let(::restAngle) ?: 0f) }
 
-    LaunchedEffect(spinningTo) {
-        val segment = spinningTo ?: return@LaunchedEffect
-        val current = rotation.value
+    // A new spin cancels this and starts again from wherever the wheel is.
+    LaunchedEffect(spin) {
+        val current = spin ?: return@LaunchedEffect
+        val from = rotation.value
         val fullTurns = (5..8).random() * 360f
-        val remainder = (restAngle(segment) - current).mod(360f)
+        val remainder = (restAngle(current.segment) - from).mod(360f)
         rotation.animateTo(
-            targetValue = current + fullTurns + remainder,
+            targetValue = from + fullTurns + remainder,
             animationSpec = tween(durationMillis = SPIN_MILLIS, easing = FastOutSlowInEasing)
         )
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        // Waited for, so the spin it spends is gone before another can be started.
-        viewModel.spin(segment).join()
-        spinningTo = null
+        viewModel.spinStopped(current)
     }
 
     val pointsUnreadable = points is Loadable.Failed
@@ -108,7 +102,7 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Counter(
-                value = "🐸 ${points.valueOrNull ?: "–"}",
+                value = "🐸 ${shownPoints.valueOrNull ?: "–"}",
                 label = if (pointsUnreadable) "can't read" else "frogpoints",
                 isError = pointsUnreadable,
                 modifier = Modifier
@@ -124,14 +118,10 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
                     rotationDegrees = { rotation.value },
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(if (spinCredits > 0 || isSpinning) 1f else 0.5f)
                         // Both: the wheel is drawn whole, and the shape alone doesn't cut off its bottom.
                         .clipToBounds()
                         .clip(WheelShape)
-                        .semantics { contentDescription = "Wheel, $spinCredits spins" }
-                        .clickable(enabled = !isSpinning, onClickLabel = "Spin") {
-                            spinningTo = viewModel.startSpin()
-                        }
+                        .semantics { contentDescription = "Prize wheel" }
                 )
 
                 Canvas(
@@ -147,16 +137,6 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
                     }
                     drawPath(path, color = PointerRed)
                     drawPath(path, color = Color.White, style = Stroke(width = 2.dp.toPx()))
-                }
-
-                if (spinCredits > 0) {
-                    Badge(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .clearAndSetSemantics {}
-                    ) {
-                        Text("$spinCredits")
-                    }
                 }
             }
 
@@ -274,7 +254,7 @@ private fun EditPointsDialog(points: Loadable<Long>, onDismiss: () -> Unit, onSa
             if (points is Loadable.Failed) {
                 ErrorCard(
                     title = "Can't read ${TwirlRepository.FILE_NAME}",
-                    detail = "${points.reason}\nSpins are disabled so the file isn't overwritten. " +
+                    detail = "${points.reason}\nWins aren't added until then, so the file isn't overwritten. " +
                             "Fix the file, or set a total here."
                 )
             }

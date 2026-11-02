@@ -34,7 +34,6 @@ class ItemGoneException(message: String = "That item changed on disk. The list h
 class ToodleRepository(
     private val storage: () -> StorageBackend,
     private val doneArchive: DoneArchive,
-    private val spins: SpinCredits,
     private val today: () -> LocalDate,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -105,20 +104,22 @@ class ToodleRepository(
     /**
      * The wanted state is given rather than flipped, so a request repeated before the first has
      * shown on screen (a double tap) changes nothing the second time.
+     *
+     * True if checking it earned a spin of the wheel.
      */
-    suspend fun setChecked(priority: Priority, id: ItemId, checked: Boolean): Unit = locked {
+    suspend fun setChecked(priority: Priority, id: ItemId, checked: Boolean): Boolean = locked {
         val document = read(priority)
         val checkbox = document.find(id) as? TodoItem.Checkbox ?: throw ItemGoneException()
-        if (checkbox.checked == checked) return@locked
+        if (checkbox.checked == checked) return@locked false
         write(priority, checkNotNull(document.replace(id, listOf(checkbox.withChecked(checked)))))
         // A todo with no text isn't an accomplishment: it is neither recorded nor rewarded.
-        if (!checked || checkbox.text.isBlank()) return@locked
+        if (!checked || checkbox.text.isBlank()) return@locked false
         try {
             doneArchive.append(backend, today(), priority, checkbox.text)
         } catch (e: IOException) {
             throw IOException("Checked, but it couldn't be recorded in ${DoneArchive.DIRECTORY}/: ${e.describe()}", e)
         }
-        if (priority.earnsSpin) spins.earn()
+        priority.earnsSpin
     }
 
     suspend fun updateTodo(priority: Priority, id: ItemId, newText: String, newPriority: Priority): Unit = locked {

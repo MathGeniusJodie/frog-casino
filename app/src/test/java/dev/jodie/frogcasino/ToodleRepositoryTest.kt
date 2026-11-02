@@ -41,13 +41,12 @@ class ToodleRepositoryTest {
         app.toodle.reload()
         val frog = id(Priority.FROG, "frog")
 
-        app.toodle.setChecked(Priority.FROG, frog, true)
-        app.toodle.setChecked(Priority.FROG, frog, true)
-        app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "done by hand"), true)
+        assertTrue(app.toodle.setChecked(Priority.FROG, frog, true))
+        assertFalse(app.toodle.setChecked(Priority.FROG, frog, true))
+        assertFalse(app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "done by hand"), true))
 
         assertEquals("- [x] frog\n- [X] done by hand\n", files["toodle_frog.md"])
         assertEquals("- [x] frog\n", files["toodle_done/2026-09-09_frog.md"])
-        assertEquals(1, app.spins.state.value)
     }
 
     @Test
@@ -72,7 +71,6 @@ class ToodleRepositoryTest {
 
         assertEquals(listOf("a"), items(Priority.URGENT).map { it.text })
         assertFalse((items(Priority.URGENT).single() as TodoItem.Checkbox).checked)
-        assertEquals(0, app.spins.state.value)
         assertNull(files["toodle_done/2026-09-09_urgent.md"]?.takeIf { it.isNotEmpty() })
     }
 
@@ -229,10 +227,8 @@ class ToodleRepositoryTest {
         app.toodle.reload()
         val big = id(Priority.URGENT, "big one")
 
-        app.toodle.setChecked(Priority.URGENT, big, true)
-        app.toodle.setChecked(Priority.NORMAL, id(Priority.NORMAL, "small one"), true)
-        assertEquals(1, app.spins.state.value)
-        assertEquals(1, app.savedSpins)
+        assertTrue(app.toodle.setChecked(Priority.URGENT, big, true))
+        assertFalse(app.toodle.setChecked(Priority.NORMAL, id(Priority.NORMAL, "small one"), true))
     }
 
     @Test
@@ -242,29 +238,28 @@ class ToodleRepositoryTest {
         app.toodle.reload()
 
         app.today = LocalDate.of(2026, 9, 7)
-        app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "done monday"), true)
+        assertTrue(app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "done monday"), true))
         app.today = LocalDate.of(2026, 9, 8)
-        app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "done tuesday"), true)
-        app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, ""), true)
+        assertTrue(app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "done tuesday"), true))
+        // A todo with no text earns nothing.
+        assertFalse(app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, ""), true))
 
         assertEquals("- [x] done monday\n- [x] done tuesday\n- [x] done elsewhere\n- [x] \n", files["toodle_urgent.md"])
-        assertEquals(2, app.spins.state.value)
         assertEquals("- [x] earlier\n- [x] done monday\n", files["toodle_done/2026-09-07_urgent.md"])
         assertEquals("- [x] done tuesday\n", files["toodle_done/2026-09-08_urgent.md"])
         assertNull(files["toodle_done/2026-09-08_frog.md"])
     }
 
     @Test
-    fun uncheckingLeavesTheRecordAndTheSpinAlone(): Unit = runBlocking {
+    fun uncheckingLeavesTheRecordAloneAndEarnsNothing(): Unit = runBlocking {
         files["toodle_frog.md"] = "- [ ] frog\n"
         app.toodle.reload()
         app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "frog"), true)
 
-        app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "frog"), false)
+        assertFalse(app.toodle.setChecked(Priority.FROG, id(Priority.FROG, "frog"), false))
 
         assertEquals("- [ ] frog\n", files["toodle_frog.md"])
         assertEquals("- [x] frog\n", files["toodle_done/2026-09-09_frog.md"])
-        assertEquals(1, app.spins.state.value)
     }
 
     @Test
@@ -276,7 +271,6 @@ class ToodleRepositoryTest {
         assertTrue(runCatching { app.toodle.setChecked(Priority.URGENT, id(Priority.URGENT, "Finish app"), true) }.isFailure)
 
         assertEquals("- [x] Finish app\n", files["toodle_urgent.md"])
-        assertEquals(0, app.spins.state.value)
     }
 
     @Test

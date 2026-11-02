@@ -6,7 +6,7 @@ An Android version of the todo list, prize wheel and weekly chart from [cozyui](
 
 **Todos.** Four lists, one file each: `toodle_urgent.md`, `toodle_frog.md`, `toodle_normal.md` and `toodle_snail.md`. Lines like `- [ ] buy milk` are todos; anything else is shown as a note and left untouched. Checking a todo also logs it in `toodle_done/YYYY-MM-DD_<list>.md`. You can roll a die to pick a task for you, and undo the last delete with the Undo button next to the tabs.
 
-**Prize wheel.** Checking an Urgent or Frog todo earns a spin. Each spin wins 1, 2, 4, 8, 16 or 100 frogpoints, added to the total in `frogpoints.md`.
+**Prize wheel.** Checking an Urgent or Frog todo spins the wheel, which wins 1, 2, 4, 8, 16 or 100 frogpoints, added to the total in `frogpoints.md`. Checking another while it's still turning shows the current spin's points straight away and starts a new spin.
 
 **Weekly chart.** Shows how many todos you finished each day, split by list. Tap a bar to see that day's tasks, or page back through earlier weeks.
 
