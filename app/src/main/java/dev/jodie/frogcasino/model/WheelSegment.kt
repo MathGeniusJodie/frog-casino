@@ -7,5 +7,9 @@ enum class WheelSegment(val points: Long) {
     FOUR(4),
     EIGHT(8),
     SIXTEEN(16),
-    HUNDRED(100),
+    HUNDRED(100);
+
+    companion object {
+        val JACKPOT = entries.maxBy { it.points }
+    }
 }

@@ -1,7 +1,12 @@
 package dev.jodie.frogcasino.ui.screens
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -23,9 +28,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -43,7 +50,12 @@ import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
 import dev.jodie.frogcasino.ui.theme.PointerRed
 import dev.jodie.frogcasino.ui.theme.color
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToLong
+import kotlin.math.sign
 import kotlin.math.sin
 
 private val SWEEP_DEGREES = 360f / WheelSegment.entries.size
@@ -51,6 +63,10 @@ private val SWEEP_DEGREES = 360f / WheelSegment.entries.size
 // The pointer sits at the top of the wheel, which is 270° in canvas coordinates.
 private const val POINTER_DEGREES = 270f
 private const val SPIN_MILLIS = 3500
+
+/** The wheel is pulled back this far before it's thrown. */
+private const val WIND_UP_DEGREES = 14f
+private const val WIND_UP_MILLIS = 260
 
 private val WHEEL_DIAMETER = 200.dp
 
@@ -66,29 +82,101 @@ private val WheelShape = GenericShape { size, _ ->
 private fun restAngle(segment: WheelSegment): Float =
     (POINTER_DEGREES - (segment.ordinal + 0.5f) * SWEEP_DEGREES).mod(360f)
 
+/** Counts the slice edges that have passed the pointer, so it changes each time one does. */
+private fun edgeIndex(rotationDegrees: Float): Int =
+    floor((rotationDegrees - POINTER_DEGREES) / SWEEP_DEGREES).toInt()
+
+/**
+ * How hard an edge hits the pointer, from slice edges passing per second. Fast ticks blur into a
+ * soft buzz, and the last slow ones land crisp.
+ */
+private fun tickStrength(edgesPerSecond: Float): Float =
+    1f - 0.65f * ((edgesPerSecond - 2f) / 20f).coerceIn(0f, 1f)
+
 @Composable
-fun TwirlBar(viewModel: FrogCasinoViewModel) {
+fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
     val points by viewModel.points.collectAsStateWithLifecycle()
     val shownPoints by viewModel.shownPoints.collectAsStateWithLifecycle()
     val spin by viewModel.spin.collectAsStateWithLifecycle()
     val doneToday by viewModel.doneToday.collectAsStateWithLifecycle()
 
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberWheelHaptics()
+    val scope = rememberCoroutineScope()
     var showEditPointsDialog by rememberSaveable { mutableStateOf(false) }
 
     val rotation = remember { Animatable(viewModel.lastSegment?.let(::restAngle) ?: 0f) }
+    /** The pointer bends like a flapper as edges pass it, and springs back. */
+    val pointerTilt = remember { Animatable(0f) }
+    val winnerGlow = remember { Animatable(0f) }
+    /** The part of the last win the frogpoints counter hasn't counted up to yet. */
+    val countUp = remember { Animatable(0f) }
+    // Only recomposes when the shown number changes, not every frame of the count.
+    val countedUp by remember { derivedStateOf { countUp.value.roundToLong() } }
+    val counterScale = remember { Animatable(1f) }
+    var pointerTip by remember { mutableStateOf(Offset.Zero) }
 
     // A new spin cancels this and starts again from wherever the wheel is.
     LaunchedEffect(spin) {
         val current = spin ?: return@LaunchedEffect
+        // A spin replaced mid-celebration shows its win straight away, like the counter does.
+        countUp.snapTo(0f)
+        winnerGlow.snapTo(0f)
+
+        var lastEdge = edgeIndex(rotation.value)
+        val tickOnEdges: Animatable<Float, AnimationVector1D>.() -> Unit = {
+            val edge = edgeIndex(value)
+            if (edge != lastEdge) {
+                lastEdge = edge
+                val edgesPerSecond = abs(velocity) / SWEEP_DEGREES
+                haptics.tick(tickStrength(edgesPerSecond))
+                // An edge moving clockwise pushes the tip right, which is a negative rotation.
+                val tilt = -sign(velocity) * (10f + (edgesPerSecond * 1.5f).coerceAtMost(18f))
+                scope.launch {
+                    pointerTilt.snapTo(tilt)
+                    pointerTilt.animateTo(0f, spring(dampingRatio = 0.3f, stiffness = Spring.StiffnessMedium))
+                }
+            }
+        }
+
+        rotation.animateTo(
+            targetValue = rotation.value - WIND_UP_DEGREES,
+            animationSpec = tween(durationMillis = WIND_UP_MILLIS, easing = FastOutSlowInEasing),
+            block = tickOnEdges
+        )
         val from = rotation.value
         val fullTurns = (5..8).random() * 360f
         val remainder = (restAngle(current.segment) - from).mod(360f)
         rotation.animateTo(
             targetValue = from + fullTurns + remainder,
-            animationSpec = tween(durationMillis = SPIN_MILLIS, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = SPIN_MILLIS, easing = FastOutSlowInEasing),
+            block = tickOnEdges
         )
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+        val won = current.segment
+        haptics.win(won)
+        confetti.celebrate(won, pointerTip)
+        // Set before the win is shown, so the counter never flashes the new total.
+        countUp.snapTo(won.points.toFloat())
+        // Outlives this effect, which restarts once the spin is cleared.
+        scope.launch {
+            winnerGlow.animateTo(0f, keyframes {
+                durationMillis = 1000
+                0.75f at 80
+                0f at 300
+                0.75f at 420
+                0f at 1000
+            })
+        }
+        scope.launch {
+            counterScale.animateTo(1.3f, tween(durationMillis = 110))
+            counterScale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessLow))
+        }
+        scope.launch {
+            countUp.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = (400 + won.points * 8).toInt(), easing = LinearOutSlowInEasing)
+            )
+        }
         viewModel.spinStopped(current)
     }
 
@@ -102,7 +190,8 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Counter(
-                value = "🐸 ${shownPoints.valueOrNull ?: "–"}",
+                value = "🐸 ${shownPoints.valueOrNull?.let { it - countedUp } ?: "–"}",
+                valueScale = { counterScale.value },
                 label = if (pointsUnreadable) "can't read" else "frogpoints",
                 isError = pointsUnreadable,
                 modifier = Modifier
@@ -116,6 +205,7 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
             Box(modifier = Modifier.size(WHEEL_DIAMETER, VISIBLE_HEIGHT)) {
                 Wheel(
                     rotationDegrees = { rotation.value },
+                    winnerGlow = { winnerGlow.value },
                     modifier = Modifier
                         .fillMaxSize()
                         // Both: the wheel is drawn whole, and the shape alone doesn't cut off its bottom.
@@ -128,6 +218,13 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .size(22.dp, 20.dp)
+                        .onGloballyPositioned {
+                            pointerTip = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height.toFloat())
+                        }
+                        .graphicsLayer {
+                            rotationZ = pointerTilt.value
+                            transformOrigin = TransformOrigin(0.5f, 0f)
+                        }
                 ) {
                     val path = Path().apply {
                         moveTo(size.width / 2f, size.height)
@@ -161,7 +258,13 @@ fun TwirlBar(viewModel: FrogCasinoViewModel) {
 }
 
 @Composable
-private fun Counter(value: String, label: String, modifier: Modifier = Modifier, isError: Boolean = false) {
+private fun Counter(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    valueScale: () -> Float = { 1f },
+) {
     Column(
         modifier = modifier.padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -175,7 +278,12 @@ private fun Counter(value: String, label: String, modifier: Modifier = Modifier,
             color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             maxLines = 1,
             softWrap = false,
-            autoSize = TextAutoSize.StepBased(maxFontSize = style.fontSize)
+            autoSize = TextAutoSize.StepBased(maxFontSize = style.fontSize),
+            modifier = Modifier.graphicsLayer {
+                val scale = valueScale()
+                scaleX = scale
+                scaleY = scale
+            }
         )
         Text(
             text = label,
@@ -189,10 +297,15 @@ private fun Counter(value: String, label: String, modifier: Modifier = Modifier,
 /**
  * Draws a wheel as wide as the canvas, with its top edge at the top of it.
  *
- * [rotationDegrees] is read during drawing, so a spin redraws the wheel without recomposing it.
+ * [rotationDegrees] and [winnerGlow] are read during drawing, so animating them redraws the wheel
+ * without recomposing it. [winnerGlow] lights up the slice under the pointer, from 0 to 1.
  */
 @Composable
-private fun Wheel(rotationDegrees: () -> Float, modifier: Modifier = Modifier) {
+private fun Wheel(
+    rotationDegrees: () -> Float,
+    winnerGlow: () -> Float,
+    modifier: Modifier = Modifier,
+) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.Black)
     val labels = remember(textMeasurer) {
@@ -204,11 +317,26 @@ private fun Wheel(rotationDegrees: () -> Float, modifier: Modifier = Modifier) {
         val radius = diameter / 2f
         val center = Offset(radius, radius)
 
-        rotate(rotationDegrees(), pivot = center) {
+        val rotation = rotationDegrees()
+        rotate(rotation, pivot = center) {
             WheelSegment.entries.forEachIndexed { index, segment ->
                 drawArc(
                     color = segment.color,
                     startAngle = index * SWEEP_DEGREES,
+                    sweepAngle = SWEEP_DEGREES,
+                    useCenter = true,
+                    size = Size(diameter, diameter),
+                    topLeft = Offset.Zero
+                )
+            }
+
+            val glow = winnerGlow()
+            if (glow > 0f) {
+                val underPointer = floor((POINTER_DEGREES - rotation).mod(360f) / SWEEP_DEGREES)
+                drawArc(
+                    color = Color.White,
+                    alpha = glow,
+                    startAngle = underPointer * SWEEP_DEGREES,
                     sweepAngle = SWEEP_DEGREES,
                     useCenter = true,
                     size = Size(diameter, diameter),

@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- The prize wheel ticks as it spins. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- The storage folder can be a synced one that other apps write to. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
