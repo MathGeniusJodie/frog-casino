@@ -21,6 +21,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -31,10 +32,6 @@ import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Purchase
 import dev.jodie.frogcasino.model.TreatLogCsv
 import java.io.File
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-
-private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 
 /** Every treat bought, newest first, with how many frogpoints they came to. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,7 +62,7 @@ fun TreatLogScreen(log: Loadable<CsvDocument<Purchase>>, folder: File, onBack: (
                     }
                 } else {
                     item {
-                        LogSummary(document.entries.map { it.value.item })
+                        LogSummary(document)
                         HorizontalDivider()
                     }
                 }
@@ -80,12 +77,16 @@ fun TreatLogScreen(log: Loadable<CsvDocument<Purchase>>, folder: File, onBack: (
 }
 
 @Composable
-private fun LogSummary(purchases: List<Purchase>) {
-    // Summed as a BigInteger, so a hand-edited file with huge numbers can't overflow it.
-    val total = purchases.sumOf { it.frogpoints.toBigInteger() }
-    val count = if (purchases.size == 1) "1 treat" else "${purchases.size} treats"
+private fun LogSummary(document: CsvDocument<Purchase>) {
+    val text = remember(document) {
+        val purchases = document.entries
+        // Summed as a BigInteger, so a hand-edited file with huge numbers can't overflow it.
+        val total = purchases.sumOf { it.value.item.frogpoints.toBigInteger() }
+        val count = if (purchases.size == 1) "1 treat" else "${COUNT.format(purchases.size)} treats"
+        "$count · ${COUNT.format(total)} frogpoints spent"
+    }
     Text(
-        text = "$count · ${COUNT.format(total)} frogpoints spent",
+        text = text,
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.padding(16.dp),
     )

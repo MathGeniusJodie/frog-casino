@@ -3,9 +3,18 @@ package dev.jodie.frogcasino.model
 import org.apache.commons.csv.CSVFormat
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 private val FORMAT: CSVFormat = CSVFormat.DEFAULT.builder().setTrim(true).get()
 private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
+
+/** A `yyyy-mm-dd` date, or null if [text] isn't one. */
+fun parseIsoDate(text: String): LocalDate? = try {
+    LocalDate.parse(text)
+} catch (e: DateTimeParseException) {
+    null
+}
 
 /** Fields are single-line and trimmed, since a line break would split the entry across lines and surrounding space is trimmed away when read. */
 fun singleLine(text: String): String = text.replace(LINE_BREAKS, " ").trim()

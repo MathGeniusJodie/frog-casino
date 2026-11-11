@@ -83,7 +83,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 private val DOLLARS: NumberFormat = NumberFormat.getCurrencyInstance(Locale.US)
-private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+internal val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 
 fun dollars(amount: BigDecimal): String = DOLLARS.format(amount)
 

@@ -2,7 +2,6 @@ package dev.jodie.frogcasino.model
 
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
 
 private val DOLLAR_SIGN = Regex("^([+-]?)\\$")
 
@@ -70,11 +69,7 @@ object BudgetCsv : CsvSchema<BudgetEntry>() {
     override fun parse(fields: List<String>): Parsed<BudgetEntry> {
         if (fields.size !in 3..4) return Parsed.Invalid("Has ${fields.size} fields instead of description,amount,date[,category]")
         val amount = Cents.parse(fields[1]) ?: return Parsed.Invalid("\"${fields[1]}\" isn't a dollar amount")
-        val date = try {
-            LocalDate.parse(fields[2])
-        } catch (e: DateTimeParseException) {
-            return Parsed.Invalid("\"${fields[2]}\" isn't a yyyy-mm-dd date")
-        }
+        val date = parseIsoDate(fields[2]) ?: return Parsed.Invalid("\"${fields[2]}\" isn't a yyyy-mm-dd date")
         return Parsed.Valid(BudgetEntry.of(date, fields[0], amount, Category.of(fields.getOrNull(3))))
     }
 

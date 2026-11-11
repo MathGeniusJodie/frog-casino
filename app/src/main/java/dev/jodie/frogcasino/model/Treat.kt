@@ -4,7 +4,6 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.BreakIterator
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
 import java.util.Locale
 
 private val TIME = Regex("^(?:(\\d+)\\s*h)?\\s*(?:(\\d+)\\s*min)?$", RegexOption.IGNORE_CASE)
@@ -94,25 +93,18 @@ object TreatsCsv : CsvSchema<Treat>() {
 
     override fun isHeader(fields: List<String>) = fields.getOrNull(1).equals("price", ignoreCase = true)
 
-    override fun parse(fields: List<String>): Parsed<Treat> {
+    // Public so the treat log can read and write its treats the same way.
+    public override fun parse(fields: List<String>): Parsed<Treat> {
         if (fields.size !in 2..3) return Parsed.Invalid("Has ${fields.size} fields instead of treat,price,emoji")
         val price = Price.parse(fields[1]) ?: return Parsed.Invalid("\"${fields[1]}\" isn't a price like \$12.50 or 30min")
-        val emoji = when (val parsed = parseEmojiField(fields.getOrNull(2))) {
-            is Parsed.Valid -> parsed.value
-            is Parsed.Invalid -> return parsed
-        }
+        val emojiText = fields.getOrNull(2).orEmpty()
+        val emoji = if (emojiText.isBlank()) null else Emoji.of(emojiText) ?: return Parsed.Invalid("\"$emojiText\" isn't a single emoji")
         val treat = Treat.of(fields[0], price, emoji) ?: return Parsed.Invalid("Has no name")
         return Parsed.Valid(treat)
     }
 
     // A treat without an emoji is written without the third field, as it would be typed.
-    override fun fields(value: Treat) = listOfNotNull(value.name, value.price.toString(), value.emoji?.text)
-}
-
-/** A missing or blank field is no emoji. */
-private fun parseEmojiField(text: String?): Parsed<Emoji?> = when {
-    text.isNullOrBlank() -> Parsed.Valid(null)
-    else -> Emoji.of(text)?.let { Parsed.Valid(it) } ?: Parsed.Invalid("\"$text\" isn't a single emoji")
+    public override fun fields(value: Treat) = listOfNotNull(value.name, value.price.toString(), value.emoji?.text)
 }
 
 /** A treat that was bought, with the frogpoints it cost then, since prices and rates can change. */
@@ -128,32 +120,27 @@ data class Purchase private constructor(val date: LocalDate, val treat: Treat, v
     }
 }
 
-/** A `treat_log.csv`: every treat bought, oldest first, as `date,treat,price,frogpoints` and an optional emoji. */
+/**
+ * A `treat_log.csv`: every treat bought, oldest first, as `date,frogpoints` and then the treat's
+ * columns from [TreatsCsv], so the log always reads treats the way the list does.
+ */
 object TreatLogCsv : CsvSchema<Purchase>() {
     override val fileName = "treat_log.csv"
-    override val headerComment = "# date,treat,price,frogpoints,emoji (every treat bought)"
+    override val headerComment = "# date,frogpoints,treat,price,emoji (every treat bought)"
 
     override fun isHeader(fields: List<String>) = fields.getOrNull(0).equals("date", ignoreCase = true)
 
     override fun parse(fields: List<String>): Parsed<Purchase> {
-        if (fields.size !in 4..5) return Parsed.Invalid("Has ${fields.size} fields instead of date,treat,price,frogpoints,emoji")
-        val date = try {
-            LocalDate.parse(fields[0])
-        } catch (e: DateTimeParseException) {
-            return Parsed.Invalid("\"${fields[0]}\" isn't a yyyy-mm-dd date")
-        }
-        val price = Price.parse(fields[2]) ?: return Parsed.Invalid("\"${fields[2]}\" isn't a price like \$12.50 or 30min")
-        val emoji = when (val parsed = parseEmojiField(fields.getOrNull(4))) {
+        if (fields.size < 2) return Parsed.Invalid("Has ${fields.size} fields instead of date,frogpoints,treat,price,emoji")
+        val date = parseIsoDate(fields[0]) ?: return Parsed.Invalid("\"${fields[0]}\" isn't a yyyy-mm-dd date")
+        val treat = when (val parsed = TreatsCsv.parse(fields.drop(2))) {
             is Parsed.Valid -> parsed.value
             is Parsed.Invalid -> return parsed
         }
-        val treat = Treat.of(fields[1], price, emoji) ?: return Parsed.Invalid("Has no name")
-        val purchase = fields[3].toLongOrNull()?.let { Purchase.of(date, treat, it) }
-            ?: return Parsed.Invalid("\"${fields[3]}\" isn't a positive number of frogpoints")
+        val purchase = fields[1].toLongOrNull()?.let { Purchase.of(date, treat, it) }
+            ?: return Parsed.Invalid("\"${fields[1]}\" isn't a positive number of frogpoints")
         return Parsed.Valid(purchase)
     }
 
-    override fun fields(value: Purchase) = listOfNotNull(
-        value.date.toString(), value.treat.name, value.treat.price.toString(), value.frogpoints.toString(), value.treat.emoji?.text,
-    )
+    override fun fields(value: Purchase) = listOf(value.date.toString(), value.frogpoints.toString()) + TreatsCsv.fields(value.treat)
 }

@@ -118,7 +118,7 @@ class TreatsTest {
 
         assertEquals("450\n", files["frogpoints.md"])
         assertEquals("Cake,30min\n", files[TreatsCsv.fileName])
-        assertEquals("${TreatLogCsv.headerComment}\n2026-09-09,Book,\$15.00,150\n", files[TreatLogCsv.fileName])
+        assertEquals("${TreatLogCsv.headerComment}\n2026-09-09,150,Book,\$15.00\n", files[TreatLogCsv.fileName])
     }
 
     @Test
@@ -188,18 +188,18 @@ class TreatsTest {
     fun aPurchaseIsLoggedEvenIfTheTreatIsKept(): Unit = runBlocking {
         files["frogpoints.md"] = "100\n"
         files[TreatsCsv.fileName] = "Cake,30min,🍰\n"
-        files[TreatLogCsv.fileName] = "2026-09-01,Nap,20min,20\n"
+        files[TreatLogCsv.fileName] = "2026-09-01,20,Nap,20min\n"
         treats.reload()
         val (index, line) = shown("Cake")
 
         shop.buy(line, index, keep = true)
 
-        assertEquals("2026-09-01,Nap,20min,20\n2026-09-09,Cake,30min,30,🍰\n", files[TreatLogCsv.fileName])
+        assertEquals("2026-09-01,20,Nap,20min\n2026-09-09,30,Cake,30min,🍰\n", files[TreatLogCsv.fileName])
     }
 
     @Test
     fun aLoggedPurchaseReadsBackTheSame() {
-        val text = "date,treat,price,frogpoints,emoji\n2026-09-09,\"Games, guilt free\",1h,60,🎮\n2026-09-10,Book,\$15,999\n2026-09-10,Book,\$15,0\n"
+        val text = "date,frogpoints,treat,price,emoji\n2026-09-09,60,\"Games, guilt free\",1h,🎮\n2026-09-10,999,Book,\$15\n2026-09-10,0,Book,\$15\n"
         val document = TreatLogCsv.parseDocument(text)
 
         assertEquals(listOf(60L, 999L), document.entries.map { it.value.item.frogpoints })

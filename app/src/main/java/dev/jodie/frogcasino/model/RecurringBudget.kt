@@ -6,7 +6,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.SortedMap
 import java.util.TreeMap
@@ -110,11 +109,7 @@ data class RecurringBudget(val periods: SortedMap<LocalDate, RecurringExpenses>,
                 val header = HEADER.matchEntire(line)
                 if (header != null) {
                     val dateText = header.groupValues[1].trim()
-                    val date = try {
-                        LocalDate.parse(dateText)
-                    } catch (e: DateTimeParseException) {
-                        null
-                    }
+                    val date = parseIsoDate(dateText)
                     section = when {
                         date == null -> Section.Skipped.also { problem("\"$dateText\" isn't a yyyy-mm-dd date, so this section is skipped") }
                         date in periods -> Section.Skipped.also { problem("[$date] is already a header above, so this section is skipped") }
