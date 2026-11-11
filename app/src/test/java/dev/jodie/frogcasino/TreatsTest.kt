@@ -1,6 +1,7 @@
 package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.Cents
+import dev.jodie.frogcasino.model.Emoji
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Price
 import dev.jodie.frogcasino.model.Treat
@@ -155,5 +156,26 @@ class TreatsTest {
 
         assertEquals("40\n", files["frogpoints.md"])
         assertEquals("Cake,30min\n", files[TreatsCsv.fileName])
+    }
+
+    @Test
+    fun anEmojiIsOneCharacterHoweverManyCodePoints() {
+        assertEquals("👩‍🍳", Emoji.of(" 👩‍🍳 ")?.text)
+        assertEquals("👍🏽", Emoji.of("👍🏽")?.text)
+        for (text in listOf("", " ", "🍰🍰", "cake")) {
+            assertNull(text, Emoji.of(text))
+        }
+    }
+
+    @Test
+    fun theEmojiIsAnOptionalThirdField() {
+        val text = "Cake,30min,🍰\nBook,\$15\nNap,20min,\nBad,1h,🍰🍰\n"
+        val document = TreatsCsv.parseDocument(text)
+
+        assertEquals(listOf("🍰", null, null), document.entries.map { it.value.item.emoji?.text })
+        assertEquals(listOf(3), document.problems.map { it.index })
+        assertEquals(text, document.serialize())
+        assertEquals("Cake,30min,🍰", TreatsCsv.line(Treat.of("Cake", Price.Time.of(30)!!, Emoji.of("🍰"))!!).raw)
+        assertEquals("Book,\$15.00", TreatsCsv.line(Treat.of("Book", Price.Money.of(Cents(1500))!!)!!).raw)
     }
 }

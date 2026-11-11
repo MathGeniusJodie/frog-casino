@@ -56,6 +56,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.reorderable)
     implementation(libs.commons.csv)
+    implementation(libs.androidx.emoji2.emojipicker)
 
     testImplementation(libs.junit)
 }

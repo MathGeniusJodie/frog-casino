@@ -1,6 +1,20 @@
 package dev.jodie.frogcasino.ui.screens
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.Icecream
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.emoji2.emojipicker.EmojiPickerView
+import dev.jodie.frogcasino.model.Emoji
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -213,6 +227,10 @@ private fun TreatRow(treat: Treat, points: Long?, onBuy: () -> Unit, onEdit: () 
             .padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // A faint placeholder keeps the names lined up whether or not a treat has an emoji.
+        EmojiThumbnail(treat.emoji, size = 40.dp, modifier = Modifier.padding(end = 16.dp)) {
+            Icon(Icons.Outlined.Icecream, contentDescription = null, tint = MaterialTheme.colorScheme.outlineVariant)
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = treat.name,
@@ -313,6 +331,8 @@ private enum class Currency(val label: String) { MONEY("Dollars"), TIME("Minutes
 @Composable
 private fun TreatEditor(initial: Treat?, onDismiss: () -> Unit, onSave: (Treat) -> Unit) {
     var name by rememberSaveable { mutableStateOf(initial?.name.orEmpty()) }
+    var emoji by rememberSaveable(stateSaver = EmojiSaver) { mutableStateOf(initial?.emoji) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     var currency by rememberSaveable { mutableStateOf(if (initial?.price is Price.Time) Currency.TIME else Currency.MONEY) }
     var amountText by rememberSaveable {
         mutableStateOf(
@@ -328,7 +348,7 @@ private fun TreatEditor(initial: Treat?, onDismiss: () -> Unit, onSave: (Treat) 
         Currency.MONEY -> Cents.parse(amountText)?.let(Price.Money::of)
         Currency.TIME -> amountText.trim().toLongOrNull()?.let(Price.Time::of)
     }
-    val treat = price?.let { Treat.of(name, it) }
+    val treat = price?.let { Treat.of(name, it, emoji) }
 
     ConfirmDialog(
         title = if (initial == null) "New treat" else "Edit treat",
@@ -338,14 +358,27 @@ private fun TreatEditor(initial: Treat?, onDismiss: () -> Unit, onSave: (Treat) 
         onConfirm = { treat?.let(onSave) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Treat") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    onClick = { picking = true },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .size(56.dp)
+                        .semantics { contentDescription = if (emoji == null) "Pick an emoji" else "Emoji $emoji, tap to change" },
+                ) {
+                    EmojiThumbnail(emoji, size = 56.dp) { Icon(Icons.Outlined.AddReaction, contentDescription = null) }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Treat") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.weight(1f),
+                )
+            }
             ChoiceRow(Currency.entries, currency, label = Currency::label, onSelect = { currency = it })
             OutlinedTextField(
                 value = amountText,
@@ -360,6 +393,67 @@ private fun TreatEditor(initial: Treat?, onDismiss: () -> Unit, onSave: (Treat) 
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+
+    if (picking) {
+        EmojiPickerDialog(
+            canRemove = emoji != null,
+            onDismiss = { picking = false },
+            onPick = {
+                emoji = it
+                picking = false
+            },
+        )
+    }
+}
+
+private val EmojiSaver = Saver<Emoji?, String>(save = { it?.text }, restore = Emoji::of)
+
+/** [emoji] drawn to fill a [size] square, or [placeholder] when there isn't one. */
+@Composable
+private fun EmojiThumbnail(emoji: Emoji?, size: Dp, modifier: Modifier = Modifier, placeholder: @Composable () -> Unit) {
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        if (emoji == null) {
+            placeholder()
+        } else {
+            // Sized to the square rather than the font scale, so it never spills out.
+            Text(emoji.text, fontSize = with(LocalDensity.current) { (size * 0.7f).toSp() })
+        }
+    }
+}
+
+/** AndroidX's emoji picker, which brings categories, recent picks and skin tones. [onPick] gets null for no emoji. */
+@Composable
+private fun EmojiPickerDialog(canRemove: Boolean, onDismiss: () -> Unit, onPick: (Emoji?) -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
+            Column(modifier = Modifier.padding(vertical = 16.dp)) {
+                Text(
+                    "Pick an emoji",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                )
+                AndroidView(
+                    factory = { context ->
+                        EmojiPickerView(context).apply {
+                            setOnEmojiPickedListener { item -> Emoji.of(item.emoji)?.let { onPick(it) } }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    if (canRemove) TextButton(onClick = { onPick(null) }) { Text("No emoji") }
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                }
+            }
         }
     }
 }
