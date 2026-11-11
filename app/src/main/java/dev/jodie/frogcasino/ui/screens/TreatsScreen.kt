@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -70,9 +71,9 @@ import dev.jodie.frogcasino.ui.TreatsViewModel
 import java.text.NumberFormat
 import java.util.Locale
 
-private val COUNT: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
+internal val COUNT: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
 
-private fun frogpoints(points: Long): String = if (points == 1L) "1 frogpoint" else "${COUNT.format(points)} frogpoints"
+internal fun frogpoints(points: Long): String = if (points == 1L) "1 frogpoint" else "${COUNT.format(points)} frogpoints"
 
 /** Such as `1 h 30 min`. */
 private fun duration(minutes: Long): String = when {
@@ -82,7 +83,7 @@ private fun duration(minutes: Long): String = when {
 }
 
 /** What a treat is, such as `$12.50` or `1 h 30 min`. */
-private fun Price.amountLabel(): String = when (this) {
+internal fun Price.amountLabel(): String = when (this) {
     is Price.Money -> dollars(amount.toBigDecimal())
     is Price.Time -> duration(minutes)
 }
@@ -130,13 +131,25 @@ fun TreatsScreen(viewModel: TreatsViewModel = viewModel()) {
     val problem by viewModel.treats.problem.collectAsStateWithLifecycle()
     val lastDeleted by viewModel.treats.lastDeleted.collectAsStateWithLifecycle()
     var dialog by rememberSaveable(stateSaver = TreatDialogSaver) { mutableStateOf<TreatDialog?>(null) }
+    var showingLog by rememberSaveable { mutableStateOf(false) }
+
+    if (showingLog) {
+        val log by viewModel.log.collectAsStateWithLifecycle()
+        TreatLogScreen(log, folder, onBack = { showingLog = false })
+        return
+    }
 
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(
                     title = { Text("Treats", fontWeight = FontWeight.Bold) },
-                    actions = { UndoButton(enabled = lastDeleted != null, onUndo = viewModel.treats::undoDelete) },
+                    actions = {
+                        IconButton(onClick = { showingLog = true }) {
+                            Icon(Icons.Outlined.History, contentDescription = "Bought treats")
+                        }
+                        UndoButton(enabled = lastDeleted != null, onUndo = viewModel.treats::undoDelete)
+                    },
                 )
                 ProblemRow(problem, onDismiss = viewModel.treats::dismissProblem)
             }
@@ -412,7 +425,7 @@ private val EmojiSaver = Saver<Emoji?, String>(save = { it?.text }, restore = Em
 
 /** [emoji] drawn to fill a [size] square, or [placeholder] when there isn't one. */
 @Composable
-private fun EmojiThumbnail(emoji: Emoji?, size: Dp, modifier: Modifier = Modifier, placeholder: @Composable () -> Unit) {
+internal fun EmojiThumbnail(emoji: Emoji?, size: Dp, modifier: Modifier = Modifier, placeholder: @Composable () -> Unit) {
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
         if (emoji == null) {
             placeholder()

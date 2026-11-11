@@ -5,6 +5,7 @@ import dev.jodie.frogcasino.model.Emoji
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Price
 import dev.jodie.frogcasino.model.Treat
+import dev.jodie.frogcasino.model.TreatLogCsv
 import dev.jodie.frogcasino.model.TreatsCsv
 import dev.jodie.frogcasino.repository.CsvRepository
 import dev.jodie.frogcasino.repository.NotEnoughFrogpointsException
@@ -21,7 +22,8 @@ class TreatsTest {
     private val app = TestApp()
     private val files get() = app.storage.files
     private val treats = CsvRepository(TreatsCsv, { app.storage }, Dispatchers.Unconfined)
-    private val shop = TreatShop(treats, app.twirl)
+    private val log = CsvRepository(TreatLogCsv, { app.storage }, Dispatchers.Unconfined)
+    private val shop = TreatShop(treats, log, app.twirl) { app.today }
 
     private fun shown(text: String) = (treats.document.value as Loadable.Loaded).value.entries.single { it.value.item.name == text }
 
@@ -116,6 +118,7 @@ class TreatsTest {
 
         assertEquals("450\n", files["frogpoints.md"])
         assertEquals("Cake,30min\n", files[TreatsCsv.fileName])
+        assertEquals("${TreatLogCsv.headerComment}\n2026-09-09,Book,\$15.00,150\n", files[TreatLogCsv.fileName])
     }
 
     @Test
@@ -142,6 +145,7 @@ class TreatsTest {
 
         assertEquals("20\n", files["frogpoints.md"])
         assertEquals("Cake,30min\n", files[TreatsCsv.fileName])
+        assertNull(files[TreatLogCsv.fileName])
     }
 
     @Test
@@ -156,6 +160,7 @@ class TreatsTest {
 
         assertEquals("40\n", files["frogpoints.md"])
         assertEquals("Cake,30min\n", files[TreatsCsv.fileName])
+        assertNull(files[TreatLogCsv.fileName])
     }
 
     @Test
@@ -177,5 +182,42 @@ class TreatsTest {
         assertEquals(text, document.serialize())
         assertEquals("Cake,30min,🍰", TreatsCsv.line(Treat.of("Cake", Price.Time.of(30)!!, Emoji.of("🍰"))!!).raw)
         assertEquals("Book,\$15.00", TreatsCsv.line(Treat.of("Book", Price.Money.of(Cents(1500))!!)!!).raw)
+    }
+
+    @Test
+    fun aPurchaseIsLoggedEvenIfTheTreatIsKept(): Unit = runBlocking {
+        files["frogpoints.md"] = "100\n"
+        files[TreatsCsv.fileName] = "Cake,30min,🍰\n"
+        files[TreatLogCsv.fileName] = "2026-09-01,Nap,20min,20\n"
+        treats.reload()
+        val (index, line) = shown("Cake")
+
+        shop.buy(line, index, keep = true)
+
+        assertEquals("2026-09-01,Nap,20min,20\n2026-09-09,Cake,30min,30,🍰\n", files[TreatLogCsv.fileName])
+    }
+
+    @Test
+    fun aLoggedPurchaseReadsBackTheSame() {
+        val text = "date,treat,price,frogpoints,emoji\n2026-09-09,\"Games, guilt free\",1h,60,🎮\n2026-09-10,Book,\$15,999\n2026-09-10,Book,\$15,0\n"
+        val document = TreatLogCsv.parseDocument(text)
+
+        assertEquals(listOf(60L, 999L), document.entries.map { it.value.item.frogpoints })
+        assertEquals(listOf(3), document.problems.map { it.index })
+        assertEquals(text, document.serialize())
+    }
+
+    @Test
+    fun aPurchaseThatCantBeLoggedIsStillBought(): Unit = runBlocking {
+        files["frogpoints.md"] = "40\n"
+        files[TreatsCsv.fileName] = "Cake,30min\n"
+        treats.reload()
+        val (index, line) = shown("Cake")
+        app.storage.failingWrites += TreatLogCsv.fileName
+
+        assertThrows(java.io.IOException::class.java) { runBlocking { shop.buy(line, index, keep = false) } }
+
+        assertEquals("10\n", files["frogpoints.md"])
+        assertEquals("", files[TreatsCsv.fileName].orEmpty())
     }
 }
