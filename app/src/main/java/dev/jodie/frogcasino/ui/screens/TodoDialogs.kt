@@ -3,7 +3,10 @@ package dev.jodie.frogcasino.ui.screens
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
@@ -23,6 +26,17 @@ import dev.jodie.frogcasino.model.Priority
 
 // A todo is one line in its file, so line breaks from a paste are folded into spaces as typed.
 private val LINE_BREAK = Regex("""\R""")
+
+/** Folds line breaks into spaces, keeping the cursor where it was. */
+private fun TextFieldBuffer.foldLineBreaks() {
+    // From the end, so the ranges still to be replaced keep their positions.
+    LINE_BREAK.findAll(asCharSequence()).toList().asReversed().forEach { replace(it.range.first, it.range.last + 1, " ") }
+}
+
+private val FoldLineBreaks = InputTransformation { foldLineBreaks() }
+
+// These use TextFieldState rather than a String: a String text field focuses before it moves the
+// cursor to the tap, so the first tap into scrolled text jumped back up to the cursor.
 
 @Composable
 private fun rememberFocusOnOpen(): FocusRequester {
@@ -60,7 +74,8 @@ fun AddTodoDialog(
     onAddTodo: (Priority, String) -> Unit,
     onAddNote: (Priority, String) -> Unit
 ) {
-    var text by rememberSaveable { mutableStateOf("") }
+    val state = rememberTextFieldState()
+    val text = state.text.toString()
     var selectedPriority by rememberSaveable { mutableStateOf(defaultPriority) }
     var isNote by rememberSaveable { mutableStateOf(false) }
     val focusRequester = rememberFocusOnOpen()
@@ -86,7 +101,7 @@ fun AddTodoDialog(
                     selected = !isNote,
                     onClick = {
                         isNote = false
-                        text = text.replace(LINE_BREAK, " ")
+                        state.edit { foldLineBreaks() }
                     },
                     label = { Text("Task") },
                     leadingIcon = {
@@ -106,19 +121,19 @@ fun AddTodoDialog(
             Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = if (isNote) it else it.replace(LINE_BREAK, " ") },
+                state = state,
+                inputTransformation = if (isNote) null else FoldLineBreaks,
                 label = { Text(if (isNote) "Note content" else "Task description") },
                 placeholder = { Text(if (isNote) "e.g. Reference notes or details" else "e.g. eat the frog") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
-                maxLines = if (isNote) 6 else 3,
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (isNote) 6 else 3),
                 keyboardOptions = KeyboardOptions(
                     imeAction = if (isNote) ImeAction.Default else ImeAction.Done,
                     capitalization = KeyboardCapitalization.Sentences
                 ),
-                keyboardActions = KeyboardActions(onDone = { submit() })
+                onKeyboardAction = { if (!isNote) submit() }
             )
             Spacer(modifier = Modifier.height(16.dp))
             PriorityChips(selectedPriority, onSelect = { selectedPriority = it })
@@ -133,7 +148,8 @@ fun EditTodoDialog(
     onDismiss: () -> Unit,
     onSave: (String, Priority) -> Unit
 ) {
-    var text by rememberSaveable { mutableStateOf(initialText) }
+    val state = rememberTextFieldState(initialText)
+    val text = state.text.toString()
     var selectedPriority by rememberSaveable { mutableStateOf(priority) }
     val focusRequester = rememberFocusOnOpen()
 
@@ -150,18 +166,18 @@ fun EditTodoDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.replace(LINE_BREAK, " ") },
+                state = state,
+                inputTransformation = FoldLineBreaks,
                 label = { Text("Task description") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
-                maxLines = 4,
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 keyboardOptions = KeyboardOptions(
                     imeAction = ImeAction.Done,
                     capitalization = KeyboardCapitalization.Sentences
                 ),
-                keyboardActions = KeyboardActions(onDone = { submit() })
+                onKeyboardAction = { submit() }
             )
             Spacer(modifier = Modifier.height(16.dp))
             PriorityChips(selectedPriority, onSelect = { selectedPriority = it })
@@ -175,26 +191,24 @@ fun EditNoteDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    var text by rememberSaveable { mutableStateOf(initialText) }
+    val state = rememberTextFieldState(initialText)
     val focusRequester = rememberFocusOnOpen()
 
     ConfirmDialog(
         title = "Edit Note",
         confirmLabel = "Save",
-        onConfirm = { onSave(text) },
+        onConfirm = { onSave(state.text.toString()) },
         onDismiss = onDismiss,
         // A note can be long, so a stray tap outside the dialog doesn't throw the edit away.
         properties = DialogProperties(dismissOnClickOutside = false),
     ) {
         OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
+            state = state,
             label = { Text("Note content") },
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester),
-            minLines = 2,
-            maxLines = 10,
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 10),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
         )
     }

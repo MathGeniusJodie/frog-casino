@@ -14,6 +14,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+class NotEnoughFrogpointsException(val missing: Long) : IOException("That needs $missing more frogpoints")
+
+/** `frogpoints.md`. There is one, owned by FrogCasinoApp, so the wheel and the treats see the same total. */
 class TwirlRepository(
     private val storage: () -> StorageBackend,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -51,11 +54,22 @@ class TwirlRepository(
 
     suspend fun reload(): Unit = locked { read(it) }
 
-    /** Adds [segment]'s points. The total is re-read first so points earned on another device aren't overwritten. */
-    suspend fun win(segment: WheelSegment): Unit = locked { backend ->
+    /** The total is re-read first so points earned on another device aren't overwritten. */
+    private suspend fun change(describe: String, by: (Long) -> Long): Unit = locked { backend ->
         val state = read(backend)
-        if (state !is Loadable.Loaded) throw IOException("Can't read the frogpoints total, so the spin's ${segment.points} points weren't added")
-        write(backend, state.value + segment.points)
+        if (state !is Loadable.Loaded) throw IOException("Can't read the frogpoints total, so $describe")
+        write(backend, by(state.value))
+    }
+
+    /** Adds [segment]'s points. */
+    suspend fun win(segment: WheelSegment) = change("the spin's ${segment.points} points weren't added") { it + segment.points }
+
+    suspend fun add(points: Long) = change("$points points weren't added back") { it + points }
+
+    /** Takes [points] off the total, unless that would leave it below zero. */
+    suspend fun spend(points: Long) = change("nothing was spent") { total ->
+        if (total < points) throw NotEnoughFrogpointsException(points - total)
+        total - points
     }
 
     suspend fun setTotal(total: Long): Unit = locked { write(it, total) }

@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -34,9 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +59,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.jodie.frogcasino.model.BudgetDocument
 import dev.jodie.frogcasino.model.BudgetEntry
-import dev.jodie.frogcasino.model.BudgetLine
+import dev.jodie.frogcasino.model.BudgetCsv
+import dev.jodie.frogcasino.model.CsvLine
+import dev.jodie.frogcasino.model.balance
+import dev.jodie.frogcasino.model.categories
 import dev.jodie.frogcasino.model.Category
 import dev.jodie.frogcasino.model.Cents
 import dev.jodie.frogcasino.model.ConfProblem
@@ -85,14 +85,14 @@ import java.util.Locale
 private val DOLLARS: NumberFormat = NumberFormat.getCurrencyInstance(Locale.US)
 private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 
-private fun dollars(amount: BigDecimal): String = DOLLARS.format(amount)
+fun dollars(amount: BigDecimal): String = DOLLARS.format(amount)
 
 /** What the entry dialog is open for. */
 private sealed interface EntryEditor {
     data object New : EntryEditor
 
     /** [index] is where [line] was in the file when it was tapped. */
-    data class Existing(val index: Int, val line: BudgetLine.Entry) : EntryEditor
+    data class Existing(val index: Int, val line: CsvLine.Entry<BudgetEntry>) : EntryEditor
 }
 
 /** An existing entry is saved as its index and line, and parsed again when restored. */
@@ -108,7 +108,7 @@ private val EntryEditorSaver = Saver<EntryEditor?, ArrayList<Any>>(
         if (saved.isEmpty()) {
             EntryEditor.New
         } else {
-            (BudgetDocument.parseLine(saved[1] as String) as? BudgetLine.Entry)?.let { EntryEditor.Existing(saved[0] as Int, it) }
+            BudgetCsv.parseEntry(saved[1] as String)?.let { EntryEditor.Existing(saved[0] as Int, it) }
         }
     },
 )
@@ -116,13 +116,16 @@ private val EntryEditorSaver = Saver<EntryEditor?, ArrayList<Any>>(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
-    val document by viewModel.document.collectAsStateWithLifecycle()
+    val document by viewModel.entries.document.collectAsStateWithLifecycle()
     val recurring by viewModel.recurring.collectAsStateWithLifecycle()
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     var editor by rememberSaveable(stateSaver = EntryEditorSaver) { mutableStateOf<EntryEditor?>(null) }
     var editingRecurring by rememberSaveable { mutableStateOf(false) }
-    val problem by viewModel.problem.collectAsStateWithLifecycle()
-    val lastDeleted by viewModel.lastDeleted.collectAsStateWithLifecycle()
+    val problem by viewModel.entries.problem.collectAsStateWithLifecycle()
+    val lastDeleted by viewModel.entries.lastDeleted.collectAsStateWithLifecycle()
+    // Worked out once per version of the file, not on every recomposition.
+    val balance = remember(document) { document.valueOrNull?.balance }
+    val categories = remember(document) { document.valueOrNull?.categories.orEmpty() }
 
     Scaffold(
         topBar = {
@@ -130,17 +133,17 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
                 TopAppBar(
                     title = { Text("Budget", fontWeight = FontWeight.Bold) },
                     actions = {
-                        UndoButton(enabled = lastDeleted != null, onUndo = viewModel::undoDelete)
+                        UndoButton(enabled = lastDeleted != null, onUndo = viewModel.entries::undoDelete)
                         // Like adding, only once the file has been read, so saving can't overwrite it unseen.
                         IconButton(onClick = { editingRecurring = true }, enabled = recurring is Loadable.Loaded) {
                             Icon(Icons.Default.EventRepeat, contentDescription = "Edit recurring expenses")
                         }
                     },
                 )
-                ProblemRow(problem, onDismiss = viewModel::dismissProblem)
+                ProblemRow(problem, onDismiss = viewModel.entries::dismissProblem)
             }
         },
-        bottomBar = { BalanceBar(document.valueOrNull?.balance, recurring.valueOrNull?.budget) },
+        bottomBar = { BalanceBar(balance, recurring.valueOrNull?.budget) },
         floatingActionButton = {
             // Adding is only safe once the file has been read, so it can't be overwritten.
             if (document is Loadable.Loaded) {
@@ -150,20 +153,14 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
             }
         },
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            when (val state = document) {
-                Loadable.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                is Loadable.Failed -> Box(modifier = Modifier.padding(16.dp)) {
-                    ErrorCard(title = "Can't read ${BudgetDocument.FILE_NAME}", detail = state.reason)
-                }
-                is Loadable.Loaded -> EntryList(
-                    document = state.value,
-                    recurring = recurring,
-                    emptyText = "No entries yet. They're saved in ${folder.path}/${BudgetDocument.FILE_NAME}.",
-                    onEdit = { index, line -> editor = EntryEditor.Existing(index, line) },
-                    onDelete = viewModel::delete,
-                )
-            }
+        CsvDocumentContent(document, BudgetCsv, Modifier.padding(innerPadding)) { loaded ->
+            EntryList(
+                document = loaded,
+                recurring = recurring,
+                emptyText = "No entries yet. They're saved in ${folder.path}/${BudgetCsv.fileName}.",
+                onEdit = { index, line -> editor = EntryEditor.Existing(index, line) },
+                onDelete = viewModel.entries::delete,
+            )
         }
     }
 
@@ -180,13 +177,13 @@ fun BudgetScreen(viewModel: BudgetViewModel = viewModel()) {
 
     editor?.let { open ->
         EntryDialog(
-            initial = (open as? EntryEditor.Existing)?.line?.entry,
-            categories = document.valueOrNull?.categories.orEmpty(),
+            initial = (open as? EntryEditor.Existing)?.line?.item,
+            categories = categories,
             onDismiss = { editor = null },
             onSave = { entry ->
                 when (open) {
-                    EntryEditor.New -> viewModel.add(entry)
-                    is EntryEditor.Existing -> viewModel.update(open.line, open.index, entry)
+                    EntryEditor.New -> viewModel.entries.add(entry)
+                    is EntryEditor.Existing -> viewModel.entries.update(open.line, open.index, entry)
                 }
                 editor = null
             },
@@ -199,12 +196,12 @@ private fun EntryList(
     document: BudgetDocument,
     recurring: Loadable<RecurringFile>,
     emptyText: String,
-    onEdit: (Int, BudgetLine.Entry) -> Unit,
-    onDelete: (BudgetLine.Entry, Int) -> Unit,
+    onEdit: (Int, CsvLine.Entry<BudgetEntry>) -> Unit,
+    onDelete: (CsvLine.Entry<BudgetEntry>, Int) -> Unit,
 ) {
     // Newest first; entries on the same day keep the file's order, latest added on top.
     val entries = remember(document) {
-        document.entries.sortedWith(compareByDescending<IndexedValue<BudgetLine.Entry>> { it.value.entry.date }.thenByDescending { it.index })
+        document.entries.sortedWith(compareByDescending<IndexedValue<CsvLine.Entry<BudgetEntry>>> { it.value.item.date }.thenByDescending { it.index })
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -221,23 +218,12 @@ private fun EntryList(
             }
             Loadable.Loading -> {}
         }
-        items(document.problems, key = { "problem ${it.index}" }) { (index, line) ->
-            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                ErrorCard(title = "Line ${index + 1} is skipped: ${line.reason}", detail = line.raw)
-            }
-        }
+        csvProblems(document)
         if (entries.isEmpty()) {
-            item {
-                Text(
-                    text = emptyText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(24.dp),
-                )
-            }
+            item { EmptyListText(emptyText) }
         }
         items(entries, key = { "entry ${it.index}" }) { (index, line) ->
-            EntryRow(line.entry, onEdit = { onEdit(index, line) }, onDelete = { onDelete(line, index) })
+            EntryRow(line.item, onEdit = { onEdit(index, line) }, onDelete = { onDelete(line, index) })
             HorizontalDivider()
         }
     }
@@ -326,14 +312,15 @@ private fun BalanceBar(logged: BigDecimal?, recurring: RecurringBudget?) {
 /** Edits `budget.conf` as plain text. [file] is kept as it was when opened, so the save can tell if it changed since. */
 @Composable
 private fun RecurringDialog(file: RecurringFile, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf(file.editableText) }
+    // TextFieldState rather than a String, so the first tap doesn't scroll to the top (see TodoDialogs.kt).
+    val state = rememberTextFieldState(file.editableText)
+    val text = state.text.toString()
     val problems = remember(text) { RecurringBudget.parse(text).problems }
 
     ConfirmDialog(title = "Recurring expenses", confirmLabel = "Save", onDismiss = onDismiss, onConfirm = { onSave(text) }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
+                state = state,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 420.dp),
             )
@@ -379,15 +366,7 @@ private fun EntryDialog(initial: BudgetEntry?, categories: List<Category>, onDis
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                Direction.entries.forEachIndexed { index, option ->
-                    SegmentedButton(
-                        selected = direction == option,
-                        onClick = { direction = option },
-                        shape = SegmentedButtonDefaults.itemShape(index, Direction.entries.size),
-                    ) { Text(option.label) }
-                }
-            }
+            ChoiceRow(Direction.entries, direction, label = Direction::label, onSelect = { direction = it })
             OutlinedTextField(
                 value = description,
                 onValueChange = { description = it },

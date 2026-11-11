@@ -16,9 +16,7 @@ import dev.jodie.frogcasino.repository.DeletedItem
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.ItemGoneException
 import dev.jodie.frogcasino.repository.ToodleRepository
-import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.repository.WeekStats
-import dev.jodie.frogcasino.storage.FileStorageBackend
 import dev.jodie.frogcasino.storage.StorageBackend
 import dev.jodie.frogcasino.storage.describe
 import kotlinx.coroutines.Dispatchers
@@ -51,10 +49,10 @@ data class Week(val stats: WeekStats, val today: LocalDate, val isCurrentWeek: B
 class FrogCasinoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storageManager = (application as FrogCasinoApp).storage
-    private val backend: () -> StorageBackend = { FileStorageBackend(storageManager.folder.value) }
+    private val backend: () -> StorageBackend = storageManager::backend
     private val doneArchive = DoneArchive(backend)
     private val toodle = ToodleRepository(backend, doneArchive, LocalDate::now)
-    private val twirl = TwirlRepository(backend)
+    private val twirl = (application as FrogCasinoApp).twirl
 
     private val _problem = MutableStateFlow<String?>(null)
     /** Something that went wrong, shown until dismissed or replaced by the next one. */

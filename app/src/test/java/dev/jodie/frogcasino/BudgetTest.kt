@@ -1,12 +1,13 @@
 package dev.jodie.frogcasino
 
-import dev.jodie.frogcasino.model.BudgetDocument
+import dev.jodie.frogcasino.model.BudgetCsv
 import dev.jodie.frogcasino.model.BudgetEntry
-import dev.jodie.frogcasino.model.BudgetLine
+import dev.jodie.frogcasino.model.balance
+import dev.jodie.frogcasino.model.categories
 import dev.jodie.frogcasino.model.Category
 import dev.jodie.frogcasino.model.Cents
 import dev.jodie.frogcasino.model.Loadable
-import dev.jodie.frogcasino.repository.BudgetRepository
+import dev.jodie.frogcasino.repository.CsvRepository
 import dev.jodie.frogcasino.repository.ItemGoneException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -21,8 +22,8 @@ import java.time.LocalDate
 class BudgetTest {
 
     private val storage = FakeStorageBackend()
-    private val repository = BudgetRepository({ storage }, Dispatchers.Unconfined)
-    private val file get() = storage.files[BudgetDocument.FILE_NAME]
+    private val repository = CsvRepository(BudgetCsv, { storage }, Dispatchers.Unconfined)
+    private val file get() = storage.files[BudgetCsv.fileName]
 
     private fun entry(description: String, amount: String, category: String? = null, date: String = "2026-10-19") =
         BudgetEntry.of(LocalDate.parse(date), description, Cents.parse(amount)!!, Category.of(category))
@@ -31,7 +32,7 @@ class BudgetTest {
 
     @Test
     fun parsesEntriesCommentsAndCategories() {
-        val document = BudgetDocument.parse(
+        val document = BudgetCsv.parseDocument(
             """
             # my budget
             title,amount,date,category
@@ -43,8 +44,8 @@ class BudgetTest {
         )
 
         assertEquals(3, document.entries.size)
-        assertEquals("Coffee, large", document.entries[1].value.entry.description)
-        assertNull(document.entries[2].value.entry.category)
+        assertEquals("Coffee, large", document.entries[1].value.item.description)
+        assertNull(document.entries[2].value.item.category)
         assertEquals(listOf("Food", "Income"), document.categories.map { it.name })
         assertEquals(BigDecimal("1492.75"), document.balance)
         assertTrue(document.problems.isEmpty())
@@ -53,7 +54,7 @@ class BudgetTest {
     @Test
     fun badLinesAreReportedAndKept() {
         val text = "Nope,5,2026-13-01\nNope,five,2026-10-01\nFine,5,2026-10-01\n\"unclosed,1,2\n"
-        val document = BudgetDocument.parse(text)
+        val document = BudgetCsv.parseDocument(text)
 
         assertEquals(listOf(0, 1, 3), document.problems.map { it.index })
         assertEquals(BigDecimal("5.00"), document.balance)
@@ -62,7 +63,7 @@ class BudgetTest {
 
     @Test
     fun onlyTheFirstRowCanBeAHeader() {
-        val document = BudgetDocument.parse("# notes\nDescription,Amount,Date\nA,-1,2026-10-01\nB,-2,date\n")
+        val document = BudgetCsv.parseDocument("# notes\nDescription,Amount,Date\nA,-1,2026-10-01\nB,-2,date\n")
 
         assertEquals(1, document.entries.size)
         assertEquals(listOf(3), document.problems.map { it.index })
@@ -71,7 +72,7 @@ class BudgetTest {
     @Test
     fun aDescriptionStartingWithAHashIsntAComment() {
         val written = entry("#1 fan", "-3")
-        assertEquals(BudgetLine.Entry(written, written.toCsv()), BudgetDocument.parseLine(written.toCsv()))
+        assertEquals(BudgetCsv.line(written), BudgetCsv.parseLine(BudgetCsv.format(written)))
     }
 
     @Test
@@ -87,12 +88,12 @@ class BudgetTest {
         val written = entry("two\nlines", "-1", category = "  ")
         assertEquals("two lines", written.description)
         assertNull(written.category)
-        assertEquals(BudgetLine.Entry(written, written.toCsv()), BudgetDocument.parseLine(written.toCsv()))
+        assertEquals(BudgetCsv.line(written), BudgetCsv.parseLine(BudgetCsv.format(written)))
     }
 
     @Test
     fun addingKeepsEverythingElseAsWritten(): Unit = runBlocking {
-        storage.files[BudgetDocument.FILE_NAME] = "# hand written\r\n Rent ,-900 , 2026-01-01\r\n"
+        storage.files[BudgetCsv.fileName] = "# hand written\r\n Rent ,-900 , 2026-01-01\r\n"
 
         repository.add(entry("Lunch, with \"Sam\"", "-12", category = "Food"))
 
@@ -107,16 +108,16 @@ class BudgetTest {
     fun aNewFileGetsAHeaderComment(): Unit = runBlocking {
         repository.add(entry("Gift", "20"))
 
-        assertEquals("${BudgetDocument.HEADER_COMMENT}\nGift,20.00,2026-10-19\n", file)
+        assertEquals("${BudgetCsv.headerComment}\nGift,20.00,2026-10-19\n", file)
     }
 
     @Test
     fun deleteFindsTheEntryEvenIfLinesMovedAndUndoPutsItBack(): Unit = runBlocking {
-        storage.files[BudgetDocument.FILE_NAME] = "A,-1,2026-10-01\nB,-2,2026-10-02\n"
+        storage.files[BudgetCsv.fileName] = "A,-1,2026-10-01\nB,-2,2026-10-02\n"
         repository.reload()
-        val shown = loaded.lines[1] as BudgetLine.Entry
+        val shown = BudgetCsv.parseEntry(loaded.lines[1].raw)!!
 
-        storage.files[BudgetDocument.FILE_NAME] = "# added elsewhere\nA,-1,2026-10-01\nB,-2,2026-10-02\n"
+        storage.files[BudgetCsv.fileName] = "# added elsewhere\nA,-1,2026-10-01\nB,-2,2026-10-02\n"
         val deleted = repository.delete(shown, 1)
 
         assertEquals("# added elsewhere\nA,-1,2026-10-01\n", file)
@@ -126,7 +127,7 @@ class BudgetTest {
 
     @Test
     fun editingRewritesOnlyThatLine(): Unit = runBlocking {
-        storage.files[BudgetDocument.FILE_NAME] = "# keep\n A , -1 , 2026-10-01\nB,-2,2026-10-02\n"
+        storage.files[BudgetCsv.fileName] = "# keep\n A , -1 , 2026-10-01\nB,-2,2026-10-02\n"
         repository.reload()
         val (index, shown) = loaded.entries.first()
 
@@ -137,30 +138,30 @@ class BudgetTest {
 
     @Test
     fun savingAnUnchangedEntryKeepsItsLineAsWritten(): Unit = runBlocking {
-        storage.files[BudgetDocument.FILE_NAME] = " A , -1 , 2026-10-01\n"
+        storage.files[BudgetCsv.fileName] = " A , -1 , 2026-10-01\n"
         repository.reload()
         val (index, shown) = loaded.entries.single()
 
-        repository.update(shown, index, shown.entry)
+        repository.update(shown, index, shown.item)
 
         assertEquals(" A , -1 , 2026-10-01\n", file)
     }
 
     @Test
     fun deletingAnEntryThatIsGoneChangesNothing(): Unit = runBlocking {
-        storage.files[BudgetDocument.FILE_NAME] = "A,-1,2026-10-01\n"
+        storage.files[BudgetCsv.fileName] = "A,-1,2026-10-01\n"
         repository.reload()
         val shown = loaded.entries.single().value
 
-        storage.files[BudgetDocument.FILE_NAME] = "A,-5,2026-10-01\n"
+        storage.files[BudgetCsv.fileName] = "A,-5,2026-10-01\n"
         assertThrows(ItemGoneException::class.java) { runBlocking { repository.delete(shown, 0) } }
         assertEquals("A,-5,2026-10-01\n", file)
     }
 
     @Test
     fun anUnreadableFileIsNeverOverwritten(): Unit = runBlocking {
-        storage.files[BudgetDocument.FILE_NAME] = "A,-1,2026-10-01\n"
-        storage.failingReads += BudgetDocument.FILE_NAME
+        storage.files[BudgetCsv.fileName] = "A,-1,2026-10-01\n"
+        storage.failingReads += BudgetCsv.fileName
 
         assertThrows(java.io.IOException::class.java) { runBlocking { repository.add(entry("B", "1")) } }
         assertEquals("A,-1,2026-10-01\n", file)

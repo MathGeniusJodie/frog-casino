@@ -1,5 +1,6 @@
 package dev.jodie.frogcasino.ui.screens
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -17,11 +20,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import dev.jodie.frogcasino.model.CsvDocument
+import dev.jodie.frogcasino.model.CsvSchema
+import dev.jodie.frogcasino.model.Loadable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,5 +152,59 @@ fun ProblemRow(problem: String?, onDismiss: () -> Unit) {
 fun UndoButton(enabled: Boolean, onUndo: () -> Unit) {
     IconButton(onClick = onUndo, enabled = enabled) {
         Icon(imageVector = Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo delete")
+    }
+}
+
+/** Each line of [document] that couldn't be read, as an error card. */
+fun LazyListScope.csvProblems(document: CsvDocument<*>) {
+    items(document.problems, key = { "problem ${it.index}" }) { (index, line) ->
+        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            ErrorCard(title = "Line ${index + 1} is skipped: ${line.reason}", detail = line.raw)
+        }
+    }
+}
+
+/** What a list shows while it has nothing in it. */
+@Composable
+fun EmptyListText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(24.dp),
+    )
+}
+
+/** A spinner while [state] loads, an error if [schema]'s file can't be read, and [content] once it is. */
+@Composable
+fun <T> CsvDocumentContent(
+    state: Loadable<CsvDocument<T>>,
+    schema: CsvSchema<T>,
+    modifier: Modifier = Modifier,
+    content: @Composable (CsvDocument<T>) -> Unit,
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        when (state) {
+            Loadable.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            is Loadable.Failed -> Box(modifier = Modifier.padding(16.dp)) {
+                ErrorCard(title = "Can't read ${schema.fileName}", detail = state.reason)
+            }
+            is Loadable.Loaded -> content(state.value)
+        }
+    }
+}
+
+/** One of [options], as a row of segmented buttons. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <E> ChoiceRow(options: List<E>, selected: E, label: (E) -> String, onSelect: (E) -> Unit) {
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = selected == option,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) { Text(label(option)) }
+        }
     }
 }

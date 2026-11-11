@@ -21,6 +21,9 @@ class StorageManager(context: Context) {
     private val _folder = MutableStateFlow(prefs.getString(KEY_FOLDER, null)?.let(::File) ?: defaultFolder)
     val folder: StateFlow<File> = _folder.asStateFlow()
 
+    /** The current folder, fixed for as long as the caller keeps it. */
+    fun backend(): StorageBackend = FileStorageBackend(folder.value)
+
     fun select(folder: File) {
         prefs.edit { putString(KEY_FOLDER, folder.path) }
         _folder.value = folder

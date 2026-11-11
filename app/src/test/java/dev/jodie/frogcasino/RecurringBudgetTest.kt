@@ -1,10 +1,9 @@
 package dev.jodie.frogcasino
 
-import dev.jodie.frogcasino.model.BudgetDocument
 import dev.jodie.frogcasino.model.Cents
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.RecurringBudget
-import dev.jodie.frogcasino.repository.BudgetRepository
+import dev.jodie.frogcasino.repository.RecurringRepository
 import dev.jodie.frogcasino.repository.ItemGoneException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -108,7 +107,7 @@ class RecurringBudgetTest {
     @Test
     fun theRepositoryReadsTheConfOnReload(): Unit = runBlocking {
         val storage = FakeStorageBackend()
-        val repository = BudgetRepository({ storage }, Dispatchers.Unconfined)
+        val repository = RecurringRepository({ storage }, Dispatchers.Unconfined)
 
         repository.reload()
         assertTrue((repository.recurring.value as Loadable.Loaded).value.budget.periods.isEmpty())
@@ -120,7 +119,6 @@ class RecurringBudgetTest {
         storage.failingReads += RecurringBudget.FILE_NAME
         repository.reload()
         assertTrue(repository.recurring.value is Loadable.Failed)
-        assertTrue(repository.document.value is Loadable.Loaded<BudgetDocument>)
     }
 
     @Test
@@ -134,7 +132,7 @@ class RecurringBudgetTest {
     @Test
     fun savingCreatesTheFileButNeverOverwritesAnEditMadeElsewhere(): Unit = runBlocking {
         val storage = FakeStorageBackend()
-        val repository = BudgetRepository({ storage }, Dispatchers.Unconfined)
+        val repository = RecurringRepository({ storage }, Dispatchers.Unconfined)
         repository.reload()
         val opened = (repository.recurring.value as Loadable.Loaded).value
         assertEquals(RecurringBudget.TEMPLATE, opened.editableText)
