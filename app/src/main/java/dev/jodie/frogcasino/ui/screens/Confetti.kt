@@ -17,9 +17,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
@@ -191,9 +196,15 @@ fun ConfettiOverlay(state: ConfettiState, modifier: Modifier = Modifier) {
             val scale = EaseOutBack.transform((burst.age / 0.35f).coerceAtMost(1f))
             val alpha = fadeOut(LABEL_SECONDS - burst.age)
             withTransform({ scale(scale, scale, pivot = center) }) {
+                val outline = 4.dp.toPx()
+                val bounds = Rect(topLeft, Size(label.size.width.toFloat(), label.size.height.toFloat())).inflate(outline)
+                // Faded as one layer, so the outline doesn't show through the fill while it fades.
+                drawIntoCanvas { it.saveLayer(bounds, Paint().apply { this.alpha = alpha }) }
                 // An outline keeps light colors readable on a light background.
-                drawText(label, color = Color.Black, topLeft = topLeft, alpha = alpha, drawStyle = Stroke(width = 4.dp.toPx()))
-                drawText(label, color = burst.segment.color, topLeft = topLeft, alpha = alpha)
+                drawText(label, color = Color.Black, topLeft = topLeft, drawStyle = Stroke(width = outline, join = StrokeJoin.Round))
+                // Fill has to be named: the layout's paint keeps the last style it was drawn with.
+                drawText(label, color = burst.segment.color, topLeft = topLeft, drawStyle = Fill)
+                drawIntoCanvas { it.restore() }
             }
         }
     }
