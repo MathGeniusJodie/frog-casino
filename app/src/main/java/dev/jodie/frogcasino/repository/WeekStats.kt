@@ -4,6 +4,7 @@ import dev.jodie.frogcasino.model.Priority
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.ceil
 import kotlin.math.pow
 
 data class DayStats(val date: LocalDate, val completed: CompletedByPriority) {
@@ -21,6 +22,13 @@ data class WeekStats(val days: List<DayStats>, val target: Double) {
     val end: LocalDate get() = days.last().date
     val total: Int get() = days.sumOf { it.total }
     val busiestDayTotal: Int get() = days.maxOf { it.total }
+
+    /** How many todos a day reaches [target]. */
+    val goal: Int get() = goalFor(target)
+
+    /** Whether [day]'s bar reaches the target line. */
+    fun reachedTarget(day: DayStats): Boolean = day.total >= goal
+    val daysOnTarget: Int get() = days.count(::reachedTarget)
 
     companion object {
         /** How many earlier days a target looks back over. 0.75^21 ≈ 0.2%, so older days barely matter. */
@@ -41,6 +49,12 @@ data class WeekStats(val days: List<DayStats>, val target: Double) {
         private fun lookback(today: LocalDate, offset: Long): List<LocalDate> =
             (1L..LOOKBACK_DAYS).map(targetDate(today, offset)::minusDays)
 
+        /**
+         * The fewest todos that reach [target]: the next whole number up, since a part of a todo
+         * can't be done, and at least one, so a day with nothing done never counts.
+         */
+        fun goalFor(target: Double): Int = maxOf(ceil(target).toInt(), 1)
+
         /** The week's dates and the days its target is worked out from. */
         fun datesNeeded(today: LocalDate, offset: Long): List<LocalDate> =
             (lookback(today, offset) + datesOf(today, offset)).distinct()
@@ -49,7 +63,7 @@ data class WeekStats(val days: List<DayStats>, val target: Double) {
         fun of(today: LocalDate, offset: Long, archive: Map<LocalDate, CompletedByPriority>): WeekStats =
             WeekStats(
                 days = datesOf(today, offset).map { DayStats(it, archive.getValue(it)) },
-                target = target(lookback(today, offset).map { date -> archive.getValue(date).values.sumOf { it.size } })
+                target = target(lookback(today, offset).map { DayStats(it, archive.getValue(it)).total })
             )
 
         /**
@@ -60,5 +74,19 @@ data class WeekStats(val days: List<DayStats>, val target: Double) {
             val weights = previousTotals.indices.map { DECAY.pow(it) }
             return previousTotals.zip(weights).sumOf { (total, weight) -> total * weight } / weights.sum()
         }
+    }
+}
+
+/** How [done] todos today stand against today's [target]. */
+data class TodayProgress(val done: Int, val target: Double) {
+    val goal: Int get() = WeekStats.goalFor(target)
+    val reachedTarget: Boolean get() = done >= goal
+    /** How many more todos reach the target; 0 once it's reached. */
+    val toGo: Int get() = (goal - done).coerceAtLeast(0)
+
+    companion object {
+        /** [archive] must hold every date of [WeekStats.datesNeeded] for [today]'s week. */
+        fun of(today: LocalDate, archive: Map<LocalDate, CompletedByPriority>): TodayProgress =
+            WeekStats.of(today, 0, archive).let { week -> TodayProgress(week.days.single { it.date == today }.total, week.target) }
     }
 }

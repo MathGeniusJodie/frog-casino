@@ -2,9 +2,11 @@ package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.repository.DoneArchive
+import dev.jodie.frogcasino.repository.TodayProgress
 import dev.jodie.frogcasino.repository.WeekStats
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
@@ -108,5 +110,40 @@ class StatsTest {
 
         // Tuesday 0 (weight 1), Monday 1 (0.75), Sunday 0, then 3 a day: (0.75 + 3 × Σ 0.75^3..20) / Σ 0.75^0..20.
         assertEquals(1.4494, week.target, 1e-4)
+    }
+
+    @Test
+    fun aTargetIsReachedByTheNextWholeTodoUpAndNeverByNone() {
+        assertEquals(2, WeekStats.goalFor(1.4494))
+        assertEquals(4, WeekStats.goalFor(4.0))
+        assertEquals(1, WeekStats.goalFor(0.0))
+
+        assertFalse(TodayProgress(done = 1, target = 1.4494).reachedTarget)
+        assertEquals(1, TodayProgress(done = 1, target = 1.4494).toGo)
+        assertTrue(TodayProgress(done = 2, target = 1.4494).reachedTarget)
+        assertEquals(0, TodayProgress(done = 5, target = 1.4494).toGo)
+        assertTrue(TodayProgress(done = 4, target = 4.0).reachedTarget)
+        assertFalse(TodayProgress(done = 0, target = 0.0).reachedTarget)
+    }
+
+    @Test
+    fun todaysProgressAndTheDaysOnTargetUseTheSameLine(): Unit = runBlocking {
+        val dates = WeekStats.datesNeeded(wednesday, 0)
+        for (date in dates.filter { it.isBefore(LocalDate.of(2026, 9, 6)) }) {
+            files["toodle_done/${date}_frog.md"] = "- [x] a\n- [x] b\n"
+        }
+        files["toodle_done/2026-09-07_frog.md"] = "- [x] c\n- [x] d\n"
+        files["toodle_done/2026-09-09_urgent.md"] = "- [x] e\n"
+        val archive = app.doneArchive.read(dates)
+
+        val week = WeekStats.of(wednesday, 0, archive)
+        val today = TodayProgress.of(wednesday, archive)
+        assertEquals(week.target, today.target, 1e-9)
+        assertEquals(week.goal, today.goal)
+        assertEquals(1, today.done)
+        // Monday's 2 reaches the line; Wednesday's 1 doesn't yet.
+        assertEquals(2, today.goal)
+        assertFalse(today.reachedTarget)
+        assertEquals(1, week.daysOnTarget)
     }
 }

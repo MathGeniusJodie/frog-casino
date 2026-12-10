@@ -6,6 +6,9 @@ import dev.jodie.frogcasino.model.WheelSegment
 
 val PointerRed = Color(0xFFD32F2F)
 
+/** The glowing star's yellow, for a day that reached its target. */
+val StarGold = Color(0xFFFDD835)
+
 val Priority.color: Color
     get() = when (this) {
         Priority.URGENT -> Color(0xFFD32F2F)

@@ -58,6 +58,8 @@ import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val SWEEP_DEGREES = 360f / WheelSegment.entries.size
@@ -71,6 +73,9 @@ private const val WIND_UP_DEGREES = 14f
 private const val WIND_UP_MILLIS = 260
 
 private val WHEEL_DIAMETER = 200.dp
+
+/** How long after the wheel stops a reached target is celebrated, so the two don't land as one. */
+private const val TARGET_AFTER_SPIN_MILLIS = 900L
 
 // Shows the label of the segment under the pointer but stops short of its neighbours'.
 private val VISIBLE_HEIGHT = 56.dp
@@ -100,7 +105,8 @@ fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
     val points by viewModel.points.collectAsStateWithLifecycle()
     val shownPoints by viewModel.shownPoints.collectAsStateWithLifecycle()
     val spin by viewModel.spin.collectAsStateWithLifecycle()
-    val doneToday by viewModel.doneToday.collectAsStateWithLifecycle()
+    val todayProgress by viewModel.todayProgress.collectAsStateWithLifecycle()
+    val targetReached by viewModel.targetReached.collectAsStateWithLifecycle()
 
     val haptics = rememberWheelHaptics()
     val scope = rememberCoroutineScope()
@@ -116,6 +122,27 @@ fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
     val countedUp by remember { derivedStateOf { countUp.value.roundToLong() } }
     val counterScale = remember { Animatable(1f) }
     var pointerTip by remember { mutableStateOf(Offset.Zero) }
+    var starCenter by remember { mutableStateOf(Offset.Zero) }
+    val starScale = remember { Animatable(1f) }
+    val starTurn = remember { Animatable(0f) }
+
+    LaunchedEffect(targetReached) {
+        val reached = targetReached ?: return@LaunchedEffect
+        // The todo that reached the target may have spun the wheel too; its win goes first.
+        if (viewModel.spin.value != null) {
+            viewModel.spin.first { it == null }
+            delay(TARGET_AFTER_SPIN_MILLIS)
+        }
+        haptics.targetReached()
+        confetti.celebrateTarget(starCenter)
+        launch {
+            starScale.animateTo(1.8f, tween(durationMillis = 160))
+            starScale.animateTo(1f, spring(dampingRatio = 0.3f, stiffness = Spring.StiffnessLow))
+        }
+        starTurn.snapTo(0f)
+        starTurn.animateTo(360f, tween(durationMillis = 700, easing = FastOutSlowInEasing))
+        viewModel.targetCelebrated(reached)
+    }
 
     // A new spin cancels this and starts again from wherever the wheel is.
     LaunchedEffect(spin) {
@@ -240,10 +267,21 @@ fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
                 }
             }
 
+            val reachedTarget = todayProgress?.reachedTarget == true
             Counter(
-                icon = R.drawable.emoji_star,
-                value = "$doneToday",
-                label = "done today",
+                // Lights up once today reaches its target.
+                icon = if (reachedTarget) R.drawable.emoji_glowing_star else R.drawable.emoji_star,
+                value = "${todayProgress?.done ?: 0}",
+                label = if (reachedTarget) "target hit!" else "done today",
+                iconModifier = Modifier
+                    .onGloballyPositioned {
+                        starCenter = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+                    }
+                    .graphicsLayer {
+                        scaleX = starScale.value
+                        scaleY = starScale.value
+                        rotationZ = starTurn.value
+                    },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -267,6 +305,7 @@ private fun Counter(
     value: String,
     label: String,
     modifier: Modifier = Modifier,
+    iconModifier: Modifier = Modifier,
     isError: Boolean = false,
     valueScale: () -> Float = { 1f },
 ) {
@@ -283,7 +322,7 @@ private fun Counter(
                 scaleY = scale
             }
         ) {
-            EmojiIcon(icon, size = style.fontSize)
+            EmojiIcon(icon, size = style.fontSize, modifier = iconModifier)
             Spacer(modifier = Modifier.width(6.dp))
             // Shrinks rather than wrapping, since a wrapped value would lose its number to maxLines.
             Text(

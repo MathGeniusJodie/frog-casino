@@ -14,6 +14,7 @@ import dev.jodie.frogcasino.repository.CompletedByPriority
 import dev.jodie.frogcasino.repository.DeletedItem
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.ItemGoneException
+import dev.jodie.frogcasino.repository.TodayProgress
 import dev.jodie.frogcasino.repository.ToodleRepository
 import dev.jodie.frogcasino.repository.WeekStats
 import dev.jodie.frogcasino.storage.StorageBackend
@@ -78,9 +79,12 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     private val weekOffset = MutableStateFlow(0L)
     private val archive = MutableStateFlow<Loadable<Map<LocalDate, CompletedByPriority>>>(Loadable.Loading)
 
-    val doneToday: StateFlow<Int> = combine(archive, today) { archive, today ->
-        archive.valueOrNull?.get(today).orEmpty().values.sumOf { it.size }
-    }.eagerly(0)
+    /** Null until the days it's worked out from are read. */
+    val todayProgress: StateFlow<TodayProgress?> = combine(archive, today, ::progress).eagerly(null)
+
+    private val _targetReached = MutableStateFlow<TargetReached?>(null)
+    /** Checking a todo has just taken today up to its target, and the wheel bar hasn't celebrated it yet. */
+    val targetReached: StateFlow<TargetReached?> = _targetReached.asStateFlow()
 
     val week: StateFlow<Loadable<Week>> = combine(archive, today, weekOffset) { archive, today, offset ->
         when (archive) {
@@ -106,6 +110,11 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     private var reloadJob: Job? = null
     private var archiveJob: Job? = null
+
+    private fun progress(archive: Loadable<Map<LocalDate, CompletedByPriority>>, today: LocalDate): TodayProgress? =
+        archive.valueOrNull
+            ?.takeIf { it.keys.containsAll(WeekStats.datesNeeded(today, 0)) }
+            ?.let { TodayProgress.of(today, it) }
 
     private fun <T> Flow<T>.eagerly(initial: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, initial)
 
@@ -134,18 +143,19 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
         loadArchive()
     }
 
-    private fun loadArchive() {
+    private fun loadArchive(): Job {
         // The day may have changed since the last load.
         today.value = LocalDate.now()
         archiveJob?.cancel()
-        archiveJob = viewModelScope.launch {
-            val dates = WeekStats.datesNeeded(today.value, weekOffset.value) + today.value
+        return viewModelScope.launch {
+            // Today's own week too, which the wheel bar's progress is worked out from whatever week is shown.
+            val dates = WeekStats.datesNeeded(today.value, weekOffset.value) + WeekStats.datesNeeded(today.value, 0)
             archive.value = try {
                 Loadable.Loaded(doneArchive.read(dates.distinct()))
             } catch (e: IOException) {
                 Loadable.Failed(e.describe())
             }
-        }
+        }.also { archiveJob = it }
     }
 
     fun addTodo(priority: Priority, text: String) = launchReporting { toodle.addTodo(priority, text) }
@@ -153,13 +163,28 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     fun addNote(priority: Priority, text: String) = launchReporting { toodle.addNote(priority, text) }
 
     fun setChecked(priority: Priority, id: ItemId, checked: Boolean) = launchReporting {
+        val day = today.value
+        val before = progress(archive.value, day)
+        var reload: Job? = null
         val earnedSpin = try {
             toodle.setChecked(priority, id, checked)
         } finally {
             // Checking writes to today's done file, which the tally and the chart read.
-            if (checked) loadArchive()
+            if (checked) reload = loadArchive()
         }
+        // Before the target is looked at, so the wheel bar knows to wait for the spin.
         if (earnedSpin) startSpin()
+        reload?.join()
+        // Only a crossing seen here counts, so opening the app on a day already past its target doesn't celebrate again.
+        val after = progress(archive.value, today.value)
+        if (today.value == day && before?.reachedTarget == false && after?.reachedTarget == true) {
+            _targetReached.value = TargetReached()
+        }
+    }
+
+    /** Called by the wheel bar once it has celebrated [reached]. */
+    fun targetCelebrated(reached: TargetReached) {
+        _targetReached.compareAndSet(reached, null)
     }
 
     /** Replacing a spin still turning shows its win straight away, since that was saved when it started. */
@@ -250,3 +275,6 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
 /** Not a data class: each spin is its own, even when two land on the same segment. */
 class Spin(val segment: WheelSegment)
+
+/** Not a data class, so reaching the target again on another day is a new event. */
+class TargetReached

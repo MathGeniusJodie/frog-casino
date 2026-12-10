@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.jodie.frogcasino.model.WheelSegment
+import dev.jodie.frogcasino.ui.theme.StarGold
 import dev.jodie.frogcasino.ui.theme.color
 import kotlinx.coroutines.flow.first
 import kotlin.math.PI
@@ -64,25 +65,36 @@ private const val SPREAD_DEGREES = 35f
 
 private val JACKPOT_LN = ln(WheelSegment.JACKPOT.points.toFloat())
 
-/** Fires confetti for wheel wins. Drawn by a [ConfettiOverlay] that covers the screen. */
+/** Like a 16 on the wheel: a real win, but not the jackpot's. */
+private const val TARGET_CONFETTI = 160
+private const val TARGET_POWER = 0.75f
+
+/** Fires confetti for wheel wins and reached targets. Drawn by a [ConfettiOverlay] that covers the screen. */
 @Stable
 class ConfettiState {
     internal val bursts = mutableStateListOf<Burst>()
 
     /** Bursts confetti in [segment]'s color from [origin], in root coordinates. */
     fun celebrate(segment: WheelSegment, origin: Offset) {
-        bursts += Burst(segment, origin)
+        bursts += Burst(
+            label = "+${segment.points}",
+            color = segment.color,
+            count = (segment.points * CONFETTI_PER_POINT).toInt(),
+            power = ln(segment.points.toFloat()) / JACKPOT_LN,
+            origin = origin,
+        )
+    }
+
+    /** Bursts gold confetti from [origin], in root coordinates, for today reaching its target. */
+    fun celebrateTarget(origin: Offset) {
+        bursts += Burst(label = "Target!", color = StarGold, count = TARGET_CONFETTI, power = TARGET_POWER, origin = origin)
     }
 }
 
-internal class Burst(val segment: WheelSegment, val origin: Offset) {
-    val count = (segment.points * CONFETTI_PER_POINT).toInt()
+/** [power] is from 0 for the smallest wheel prize to 1 for the jackpot: how hard the confetti flies, and how big [label] is. */
+internal class Burst(val label: String, val color: Color, val count: Int, val power: Float, val origin: Offset) {
     val emitSeconds = min(count * SECONDS_PER_CONFETTI, MAX_EMIT_SECONDS)
 
-    /** From 0 for the smallest prize to 1 for the biggest: how hard the confetti flies, and how big the label is. */
-    val power = ln(segment.points.toFloat()) / JACKPOT_LN
-
-    val label = "+${segment.points}"
     val labelStyle = TextStyle(fontSize = (22 + 18 * power).sp, fontWeight = FontWeight.Black)
 
     var emitted = 0
@@ -203,7 +215,7 @@ fun ConfettiOverlay(state: ConfettiState, modifier: Modifier = Modifier) {
                 // An outline keeps light colors readable on a light background.
                 drawText(label, color = Color.Black, topLeft = topLeft, drawStyle = Stroke(width = outline, join = StrokeJoin.Round))
                 // Fill has to be named: the layout's paint keeps the last style it was drawn with.
-                drawText(label, color = burst.segment.color, topLeft = topLeft, drawStyle = Fill)
+                drawText(label, color = burst.color, topLeft = topLeft, drawStyle = Fill)
                 drawIntoCanvas { it.restore() }
             }
         }
@@ -213,7 +225,7 @@ fun ConfettiOverlay(state: ConfettiState, modifier: Modifier = Modifier) {
 private fun Density.spawn(burst: Burst, origin: Offset): Particle {
     val angle = Math.toRadians((-90f + Random.nextFloat() * 2f * SPREAD_DEGREES - SPREAD_DEGREES).toDouble()).toFloat()
     val speed = (1400f + Random.nextFloat() * 2000f).dp.toPx() * (0.55f + 0.45f * burst.power)
-    val base = burst.segment.color
+    val base = burst.color
     // Shades of the slice's color, so the confetti has depth without leaving its color.
     val front = if (Random.nextBoolean()) {
         lerp(base, Color.White, Random.nextFloat() * 0.35f)

@@ -1,5 +1,6 @@
 package dev.jodie.frogcasino.ui.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,18 +32,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.jodie.frogcasino.R
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.Priority
 import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.WeekStats
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
+import dev.jodie.frogcasino.ui.theme.StarGold
 import dev.jodie.frogcasino.ui.theme.color
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as DateTextStyle
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 private val MONTH_DAY = DateTimeFormatter.ofPattern("MMM d")
 private val FULL_DATE = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")
@@ -85,8 +87,14 @@ fun StatsScreen(viewModel: FrogCasinoViewModel) {
                     ErrorCard(title = "Can't read the completed-todo archive", detail = state.reason)
                 }
                 is Loadable.Loaded -> {
+                    if (state.value.isCurrentWeek) {
+                        item {
+                            TodayTargetCard(state.value.stats, state.value.stats.days.single { it.date == state.value.today })
+                        }
+                    }
+
                     item {
-                        WeekTotalCard(state.value.stats.total)
+                        WeekTotalCard(state.value.stats)
                     }
 
                     item {
@@ -196,27 +204,76 @@ private fun WeekNavigation(stats: WeekStats?, canGoForward: Boolean, onPrevious:
     }
 }
 
+/** Gold once [today] reaches the target, and until then how far it has to go. */
 @Composable
-private fun WeekTotalCard(total: Int) {
+private fun TodayTargetCard(stats: WeekStats, today: DayStats) {
+    val reached = stats.reachedTarget(today)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (reached) StarGold.copy(alpha = 0.3f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            EmojiIcon(if (reached) R.drawable.emoji_glowing_star else R.drawable.emoji_star, size = 32.sp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = if (reached) "Target hit today!" else "${stats.goal - today.total} more to hit today's target",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${today.total} done, target ${stats.goal}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekTotalCard(stats: WeekStats) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "WEEK TOTAL",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+        Row(modifier = Modifier.padding(14.dp)) {
+            WeekFigure(label = "WEEK TOTAL", value = "${stats.total}", modifier = Modifier.weight(1f))
+            WeekFigure(
+                label = "DAYS ON TARGET",
+                value = "${stats.daysOnTarget}",
+                icon = R.drawable.emoji_glowing_star.takeIf { stats.daysOnTarget > 0 },
+                modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun WeekFigure(label: String, value: String, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "$total",
+                text = value,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.primary
             )
+            if (icon != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                EmojiIcon(icon, size = 24.sp)
+            }
         }
     }
 }
@@ -284,7 +341,8 @@ private fun ChartCard(stats: WeekStats, today: LocalDate, selectedDate: LocalDat
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Target ${stats.target.roundToInt()}",
+                        // The fewest todos that reach the line, which is what a day is measured against.
+                        text = "Target ${stats.goal}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
@@ -389,7 +447,11 @@ private fun WeeklyStackedBarChart(
                     val headroom = maxCount - day.total
                     if (headroom > 0) Spacer(modifier = Modifier.weight(headroom.toFloat()))
                     if (day.total > 0) {
-                        Text(text = day.total.toString(), style = labelStyle)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // No taller than the label, so the target line, placed by the label's height, stays put.
+                            if (stats.reachedTarget(day)) EmojiIcon(R.drawable.emoji_glowing_star, size = labelStyle.fontSize)
+                            Text(text = day.total.toString(), style = labelStyle)
+                        }
                     }
                     for (priority in Priority.entries.reversed()) {
                         val count = day.count(priority)

@@ -47,6 +47,18 @@ class WheelHaptics(context: Context) {
         }
     )
 
+    /** Today reaching its target: a rise and a quick fanfare of clicks, unlike any wheel win. */
+    fun targetReached() = vibrate(
+        if (hasPrimitives) {
+            VibrationEffect.startComposition().apply {
+                addPrimitive(PRIMITIVE_QUICK_RISE, 0.8f)
+                repeat(3) { addPrimitive(PRIMITIVE_CLICK, 1f, 50) }
+            }.compose()
+        } else {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
+        }
+    )
+
     private fun vibrate(effect: VibrationEffect) {
         val vibrator = vibrator ?: return
         // Touch usage follows the user's touch feedback setting, where it can be given.
