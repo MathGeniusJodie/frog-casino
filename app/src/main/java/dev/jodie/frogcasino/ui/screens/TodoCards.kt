@@ -86,7 +86,7 @@ private fun ItemControls(
                         },
                         modifier = Modifier.semantics { contentDescription = "Move to ${other.displayName}" }
                     ) {
-                        Text(other.emoji, fontSize = 20.sp)
+                        EmojiIcon(other.icon, size = 24.sp)
                     }
                 }
             }

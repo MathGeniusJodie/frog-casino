@@ -1,5 +1,6 @@
 package dev.jodie.frogcasino.ui.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -27,8 +28,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.jodie.frogcasino.R
 import dev.jodie.frogcasino.model.Loadable
 import dev.jodie.frogcasino.model.WheelSegment
 import dev.jodie.frogcasino.model.valueOrNull
@@ -50,13 +52,13 @@ import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.ui.FrogCasinoViewModel
 import dev.jodie.frogcasino.ui.theme.PointerRed
 import dev.jodie.frogcasino.ui.theme.color
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 private val SWEEP_DEGREES = 360f / WheelSegment.entries.size
 
@@ -190,7 +192,8 @@ fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Counter(
-                value = "🐸 ${shownPoints.valueOrNull?.let { it - countedUp } ?: "–"}",
+                icon = R.drawable.emoji_frog,
+                value = "${shownPoints.valueOrNull?.let { it - countedUp } ?: "–"}",
                 valueScale = { counterScale.value },
                 label = if (pointsUnreadable) "can't read" else "frogpoints",
                 isError = pointsUnreadable,
@@ -238,7 +241,8 @@ fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
             }
 
             Counter(
-                value = "⭐ $doneToday",
+                icon = R.drawable.emoji_star,
+                value = "$doneToday",
                 label = "done today",
                 modifier = Modifier.weight(1f)
             )
@@ -259,6 +263,7 @@ fun TwirlBar(viewModel: FrogCasinoViewModel, confetti: ConfettiState) {
 
 @Composable
 private fun Counter(
+    @DrawableRes icon: Int,
     value: String,
     label: String,
     modifier: Modifier = Modifier,
@@ -270,21 +275,28 @@ private fun Counter(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         val style = MaterialTheme.typography.titleLarge
-        // Shrinks rather than wrapping, since a wrapped value would lose its number to maxLines.
-        Text(
-            text = value,
-            style = style,
-            fontWeight = FontWeight.ExtraBold,
-            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            softWrap = false,
-            autoSize = TextAutoSize.StepBased(maxFontSize = style.fontSize),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.graphicsLayer {
                 val scale = valueScale()
                 scaleX = scale
                 scaleY = scale
             }
-        )
+        ) {
+            EmojiIcon(icon, size = style.fontSize)
+            Spacer(modifier = Modifier.width(6.dp))
+            // Shrinks rather than wrapping, since a wrapped value would lose its number to maxLines.
+            Text(
+                text = value,
+                style = style,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                autoSize = TextAutoSize.StepBased(maxFontSize = style.fontSize),
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

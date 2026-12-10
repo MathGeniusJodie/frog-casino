@@ -77,7 +77,7 @@ fun MainScreen(viewModel: FrogCasinoViewModel = viewModel()) {
                                             selected = selected,
                                             onClick = { currentIndex = index },
                                             modifier = Modifier.semantics { contentDescription = destination.priority.displayName },
-                                            text = { Text(destination.priority.emoji, fontSize = 18.sp) }
+                                            icon = { EmojiIcon(destination.priority.icon, size = 24.sp) }
                                         )
                                         is Destination.Page -> Tab(
                                             selected = selected,

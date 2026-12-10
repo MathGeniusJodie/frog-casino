@@ -61,7 +61,8 @@ private fun PriorityChips(selected: Priority, onSelect: (Priority) -> Unit) {
             FilterChip(
                 selected = selected == priority,
                 onClick = { onSelect(priority) },
-                label = { Text("${priority.emoji} ${priority.displayName}", fontSize = 12.sp) }
+                leadingIcon = { EmojiIcon(priority.icon, size = 16.sp) },
+                label = { Text(priority.displayName, fontSize = 12.sp) }
             )
         }
     }

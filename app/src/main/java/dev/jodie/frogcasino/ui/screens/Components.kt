@@ -1,5 +1,7 @@
 package dev.jodie.frogcasino.ui.screens
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -36,13 +39,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import dev.jodie.frogcasino.R
 import dev.jodie.frogcasino.model.CsvDocument
 import dev.jodie.frogcasino.model.CsvSchema
 import dev.jodie.frogcasino.model.Loadable
+import dev.jodie.frogcasino.model.Priority
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -208,3 +216,26 @@ fun <E> ChoiceRow(options: List<E>, selected: E, label: (E) -> String, onSelect:
         }
     }
 }
+
+/**
+ * One of the app's emoji, drawn from its own vector copy rather than the system emoji font, so
+ * it keeps its look whatever Android ships. Sized in sp, like the emoji text it replaces, so it
+ * grows with the font size setting. Decorative: whatever it sits on carries the description.
+ */
+@Composable
+fun EmojiIcon(@DrawableRes id: Int, size: TextUnit, modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(id),
+        contentDescription = null,
+        modifier = modifier.size(with(LocalDensity.current) { size.toDp() })
+    )
+}
+
+@get:DrawableRes
+val Priority.icon: Int
+    get() = when (this) {
+        Priority.URGENT -> R.drawable.emoji_police_car_light
+        Priority.FROG -> R.drawable.emoji_frog
+        Priority.NORMAL -> R.drawable.emoji_check_box_with_check
+        Priority.SNAIL -> R.drawable.emoji_snail
+    }
