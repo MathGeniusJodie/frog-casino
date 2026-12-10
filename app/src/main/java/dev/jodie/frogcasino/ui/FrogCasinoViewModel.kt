@@ -11,7 +11,6 @@ import dev.jodie.frogcasino.model.TodoDocument
 import dev.jodie.frogcasino.model.WheelSegment
 import dev.jodie.frogcasino.model.valueOrNull
 import dev.jodie.frogcasino.repository.CompletedByPriority
-import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.DeletedItem
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.ItemGoneException
@@ -84,17 +83,15 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
     }.eagerly(0)
 
     val week: StateFlow<Loadable<Week>> = combine(archive, today, weekOffset) { archive, today, offset ->
-        val dates = WeekStats.datesOf(today, offset)
         when (archive) {
             Loadable.Loading -> Loadable.Loading
             is Loadable.Failed -> archive
             is Loadable.Loaded ->
                 // The archive in hand may still be for the week being navigated away from.
-                if (!archive.value.keys.containsAll(dates)) {
+                if (!archive.value.keys.containsAll(WeekStats.datesNeeded(today, offset))) {
                     Loadable.Loading
                 } else {
-                    val days = dates.map { DayStats(it, archive.value.getValue(it)) }
-                    Loadable.Loaded(Week(WeekStats(days), today, isCurrentWeek = offset == 0L))
+                    Loadable.Loaded(Week(WeekStats.of(today, offset, archive.value), today, isCurrentWeek = offset == 0L))
                 }
         }
     }.eagerly(Loadable.Loading)
@@ -142,7 +139,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
         today.value = LocalDate.now()
         archiveJob?.cancel()
         archiveJob = viewModelScope.launch {
-            val dates = WeekStats.datesOf(today.value, weekOffset.value) + today.value
+            val dates = WeekStats.datesNeeded(today.value, weekOffset.value) + today.value
             archive.value = try {
                 Loadable.Loaded(doneArchive.read(dates.distinct()))
             } catch (e: IOException) {

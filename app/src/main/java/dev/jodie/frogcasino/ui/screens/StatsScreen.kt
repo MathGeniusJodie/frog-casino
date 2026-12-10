@@ -1,5 +1,6 @@
 package dev.jodie.frogcasino.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +17,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +41,8 @@ import dev.jodie.frogcasino.ui.theme.color
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as DateTextStyle
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 private val MONTH_DAY = DateTimeFormatter.ofPattern("MMM d")
 private val FULL_DATE = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")
@@ -266,6 +277,18 @@ private fun ChartCard(stats: WeekStats, today: LocalDate, selectedDate: LocalDat
                         )
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val targetColor = targetLineColor
+                    Canvas(modifier = Modifier.size(width = 16.dp, height = 10.dp)) {
+                        drawTargetLine(size.height / 2, targetColor)
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Target ${stats.target.roundToInt()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
     }
@@ -323,11 +346,24 @@ private fun WeeklyStackedBarChart(
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val maxCount = stats.busiestDayTotal.coerceAtLeast(1)
+    // Room for the target line too, so it never runs off the top.
+    val maxCount = maxOf(stats.busiestDayTotal, ceil(stats.target).toInt(), 1)
     val primary = MaterialTheme.colorScheme.primary
     val locale = LocalLocale.current.platformLocale
+    val targetColor = targetLineColor
+    val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    val textMeasurer = rememberTextMeasurer()
+    // Every day's bar area is the same height; the line is drawn across the whole row from it.
+    var barAreaHeight by remember { mutableIntStateOf(0) }
 
-    Row(modifier = modifier) {
+    Row(
+        modifier = modifier.drawWithContent {
+            drawContent()
+            val barSpace = barAreaHeight - textMeasurer.measure("0", labelStyle).size.height
+            val y = barAreaHeight - (stats.target / maxCount).toFloat() * barSpace
+            drawTargetLine(y, targetColor)
+        }
+    ) {
         for (day in stats.days) {
             val isToday = day.date == today
             val isSelected = day.date == selectedDate
@@ -342,24 +378,25 @@ private fun WeeklyStackedBarChart(
                     .clickable { onSelectDate(day.date) },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // The bar's share of the height is its share of the busiest day's total.
+                // The bar's share of the height, less its label's, is its share of maxCount.
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(0.65f),
+                        .fillMaxWidth()
+                        .onSizeChanged { barAreaHeight = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val headroom = maxCount - day.total
                     if (headroom > 0) Spacer(modifier = Modifier.weight(headroom.toFloat()))
                     if (day.total > 0) {
-                        Text(text = day.total.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(text = day.total.toString(), style = labelStyle)
                     }
                     for (priority in Priority.entries.reversed()) {
                         val count = day.count(priority)
                         if (count == 0) continue
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .fillMaxWidth(0.65f)
                                 .weight(count.toFloat())
                                 .background(priority.color)
                         )
@@ -386,3 +423,19 @@ private fun WeeklyStackedBarChart(
         }
     }
 }
+
+/** The dotted line at the week's target, how many todos a day have been done lately. */
+private fun DrawScope.drawTargetLine(y: Float, color: Color) {
+    drawLine(
+        color = color,
+        start = Offset(0f, y),
+        end = Offset(size.width, y),
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Round,
+        // Near-zero dashes with round caps draw as dots.
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 5.dp.toPx()))
+    )
+}
+
+private val targetLineColor: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)

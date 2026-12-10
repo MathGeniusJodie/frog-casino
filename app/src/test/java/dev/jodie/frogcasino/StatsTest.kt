@@ -1,7 +1,6 @@
 package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.Priority
-import dev.jodie.frogcasino.repository.DayStats
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.WeekStats
 import kotlinx.coroutines.runBlocking
@@ -72,8 +71,8 @@ class StatsTest {
         app.toodle.setChecked(Priority.URGENT, id("today's"), true)
         app.toodle.clearCompleted()
 
-        val archived = app.doneArchive.read(WeekStats.datesOf(wednesday, 0))
-        val week = WeekStats(WeekStats.datesOf(wednesday, 0).map { DayStats(it, archived.getValue(it)) })
+        val archived = app.doneArchive.read(WeekStats.datesNeeded(wednesday, 0))
+        val week = WeekStats.of(wednesday, 0, archived)
 
         assertEquals(listOf("yesterday's"), week.days[2].completed[Priority.URGENT])
         assertEquals(listOf("earlier today", "today's"), week.days[3].completed[Priority.URGENT])
@@ -81,5 +80,33 @@ class StatsTest {
         assertEquals(2, week.busiestDayTotal)
         assertEquals(2, week.days[3].count(Priority.URGENT))
         assertEquals(0, week.days[3].count(Priority.FROG))
+    }
+
+    @Test
+    fun theTargetIsAnExponentialAverageWeightingRecentDaysMost() {
+        assertEquals(4.0, WeekStats.target(List(21) { 4 }), 1e-9)
+        // Yesterday's 7 weighs 1, the day before's 0 weighs 0.75.
+        assertEquals(4.0, WeekStats.target(listOf(7, 0)), 1e-9)
+        assertTrue(WeekStats.target(listOf(10, 0, 0)) > WeekStats.target(listOf(0, 0, 10)))
+    }
+
+    @Test
+    fun theWeeksTargetLooksBackFromTodayOrFromAPastWeeksSaturday(): Unit = runBlocking {
+        assertEquals(wednesday, WeekStats.targetDate(wednesday, 0))
+        assertEquals(LocalDate.of(2026, 9, 5), WeekStats.targetDate(wednesday, -1))
+
+        val dates = WeekStats.datesNeeded(wednesday, 0)
+        assertEquals(LocalDate.of(2026, 8, 19), dates.minOrNull())
+        assertEquals(LocalDate.of(2026, 9, 12), dates.maxOrNull())
+        // Three todos every day before this week, and one on Monday.
+        for (date in dates.filter { it.isBefore(LocalDate.of(2026, 9, 6)) }) {
+            files["toodle_done/${date}_frog.md"] = "- [x] a\n- [x] b\n- [x] c\n"
+        }
+        files["toodle_done/2026-09-07_frog.md"] = "- [x] d\n"
+
+        val week = WeekStats.of(wednesday, 0, app.doneArchive.read(dates))
+
+        // Tuesday 0 (weight 1), Monday 1 (0.75), Sunday 0, then 3 a day: (0.75 + 3 × Σ 0.75^3..20) / Σ 0.75^0..20.
+        assertEquals(1.4494, week.target, 1e-4)
     }
 }
