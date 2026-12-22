@@ -1,6 +1,5 @@
 package dev.jodie.frogcasino.ui.screens
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,6 +58,18 @@ fun StatsScreen(viewModel: FrogCasinoViewModel) {
     val selectedDay: DayStats? = loaded?.stats?.let { stats ->
         val fallback = if (loaded.isCurrentWeek) loaded.today else stats.start
         stats.days.find { it.date == pickedDate } ?: stats.days.find { it.date == fallback }
+    }
+
+    var deleting by remember { mutableStateOf<Done?>(null) }
+    deleting?.let { done ->
+        DeleteDoneDialog(
+            done = done,
+            onConfirm = {
+                viewModel.deleteDone(done.date, done.priority, done.text)
+                deleting = null
+            },
+            onDismiss = { deleting = null }
+        )
     }
 
     ScreenScaffold(title = if (loaded?.isCurrentWeek == false) "Done That Week" else "Done This Week") { innerPadding ->
@@ -107,7 +119,7 @@ fun StatsScreen(viewModel: FrogCasinoViewModel) {
                     }
 
                     if (selectedDay != null) {
-                        dayDetails(selectedDay)
+                        dayDetails(selectedDay, onDelete = { deleting = it })
                     }
                 }
             }
@@ -115,7 +127,24 @@ fun StatsScreen(viewModel: FrogCasinoViewModel) {
     }
 }
 
-private fun LazyListScope.dayDetails(day: DayStats) {
+/** A completed todo as the archive records it. */
+private data class Done(val date: LocalDate, val priority: Priority, val text: String)
+
+@Composable
+private fun DeleteDoneDialog(done: Done, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    ConfirmDialog(title = "Delete completed todo?", confirmLabel = "Delete", onConfirm = onConfirm, onDismiss = onDismiss) {
+        Text(
+            buildString {
+                append("\"${done.text}\" will no longer count as done on ${done.date.format(MONTH_DAY)}.")
+                if (done.priority.revokedPoints > 0) {
+                    append(" Its spin is taken back as ${done.priority.revokedPoints} frogpoints, what a spin wins on average.")
+                }
+            }
+        )
+    }
+}
+
+private fun LazyListScope.dayDetails(day: DayStats, onDelete: (Done) -> Unit) {
     item {
         Row(
             modifier = Modifier
@@ -159,7 +188,7 @@ private fun LazyListScope.dayDetails(day: DayStats) {
 
     for (priority in Priority.entries) {
         items(day.completed[priority].orEmpty()) { taskText ->
-            CompletedTaskRow(priority, taskText)
+            CompletedTaskRow(priority, taskText, onDelete = { onDelete(Done(day.date, priority, taskText)) })
         }
     }
 }
@@ -241,39 +270,20 @@ private fun WeekTotalCard(stats: WeekStats) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Row(modifier = Modifier.padding(14.dp)) {
-            WeekFigure(label = "WEEK TOTAL", value = "${stats.total}", modifier = Modifier.weight(1f))
-            WeekFigure(
-                label = "DAYS ON TARGET",
-                value = "${stats.daysOnTarget}",
-                icon = R.drawable.emoji_glowing_star.takeIf { stats.daysOnTarget > 0 },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun WeekFigure(label: String, value: String, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = value,
+                text = "WEEK TOTAL",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "${stats.total}",
                 fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.primary
             )
-            if (icon != null) {
-                Spacer(modifier = Modifier.width(6.dp))
-                EmojiIcon(icon, size = 24.sp)
-            }
         }
     }
 }
@@ -353,7 +363,7 @@ private fun ChartCard(stats: WeekStats, today: LocalDate, selectedDate: LocalDat
 }
 
 @Composable
-private fun CompletedTaskRow(priority: Priority, taskText: String) {
+private fun CompletedTaskRow(priority: Priority, taskText: String, onDelete: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -391,6 +401,9 @@ private fun CompletedTaskRow(priority: Priority, taskText: String) {
                     color = priority.color,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Outlined.Delete, contentDescription = "Delete $taskText")
             }
         }
     }

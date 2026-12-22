@@ -189,7 +189,7 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
 
     /** Replacing a spin still turning shows its win straight away, since that was saved when it started. */
     private suspend fun startSpin() {
-        val segment = WheelSegment.entries.random()
+        val segment = WheelSegment.spin()
         twirl.win(segment)
         _spin.value = Spin(segment)
     }
@@ -242,6 +242,16 @@ class FrogCasinoViewModel(application: Application) : AndroidViewModel(applicati
                 throw e
             }
         }
+    }
+
+    /** Takes [text] out of [date]'s done file for [priority], as if it had never been checked, and its [Priority.revokedPoints] with it. */
+    fun deleteDone(date: LocalDate, priority: Priority, text: String) = launchReporting {
+        try {
+            doneArchive.remove(date, priority, text)
+        } finally {
+            loadArchive()
+        }
+        if (priority.revokedPoints > 0) twirl.revoke(priority.revokedPoints)
     }
 
     fun setPoints(total: Long) = launchReporting { twirl.setTotal(total) }

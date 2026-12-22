@@ -28,7 +28,6 @@ data class WeekStats(val days: List<DayStats>, val target: Double) {
 
     /** Whether [day]'s bar reaches the target line. */
     fun reachedTarget(day: DayStats): Boolean = day.total >= goal
-    val daysOnTarget: Int get() = days.count(::reachedTarget)
 
     companion object {
         /** How many earlier days a target looks back over. 0.75^21 ≈ 0.2%, so older days barely matter. */

@@ -1,8 +1,10 @@
 package dev.jodie.frogcasino
 
 import dev.jodie.frogcasino.model.Priority
+import dev.jodie.frogcasino.model.WheelSegment
 import dev.jodie.frogcasino.repository.DoneArchive
 import dev.jodie.frogcasino.repository.TodayProgress
+import dev.jodie.frogcasino.repository.TwirlRepository
 import dev.jodie.frogcasino.repository.WeekStats
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -127,7 +129,7 @@ class StatsTest {
     }
 
     @Test
-    fun todaysProgressAndTheDaysOnTargetUseTheSameLine(): Unit = runBlocking {
+    fun todaysProgressAndTheWeekUseTheSameLine(): Unit = runBlocking {
         val dates = WeekStats.datesNeeded(wednesday, 0)
         for (date in dates.filter { it.isBefore(LocalDate.of(2026, 9, 6)) }) {
             files["toodle_done/${date}_frog.md"] = "- [x] a\n- [x] b\n"
@@ -144,6 +146,32 @@ class StatsTest {
         // Monday's 2 reaches the line; Wednesday's 1 doesn't yet.
         assertEquals(2, today.goal)
         assertFalse(today.reachedTarget)
-        assertEquals(1, week.daysOnTarget)
+        assertEquals(1, week.days.count(week::reachedTarget))
+    }
+
+    @Test
+    fun removingADoneTodoTakesOutOneCopyAndLeavesTheRest(): Unit = runBlocking {
+        val path = "toodle_done/2026-09-09_frog.md"
+        files[path] = "- [x] a\n- [ ] b\n- [x] b\n- [x] a\n"
+
+        app.doneArchive.remove(wednesday, Priority.FROG, "b")
+        app.doneArchive.remove(wednesday, Priority.FROG, "a")
+
+        assertEquals("- [ ] b\n- [x] a\n", files[path])
+        assertTrue(runCatching { app.doneArchive.remove(wednesday, Priority.FROG, "b") }.isFailure)
+    }
+
+    @Test
+    fun aSpinIsWorthItsSegmentsAverage() {
+        assertEquals(22L, WheelSegment.EXPECTED_POINTS)
+        assertEquals(22L, Priority.FROG.revokedPoints)
+        assertEquals(0L, Priority.NORMAL.revokedPoints)
+    }
+
+    @Test
+    fun revokingPointsMayGoBelowZero(): Unit = runBlocking {
+        files[TwirlRepository.FILE_NAME] = "5\n"
+        app.twirl.revoke(WheelSegment.EXPECTED_POINTS)
+        assertEquals("-17\n", files[TwirlRepository.FILE_NAME])
     }
 }

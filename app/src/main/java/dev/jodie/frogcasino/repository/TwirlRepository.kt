@@ -66,6 +66,9 @@ class TwirlRepository(
 
     suspend fun add(points: Long) = change("$points points weren't added back") { it + points }
 
+    /** Takes back [points] that shouldn't have been won. Unlike [spend] this may leave the total below zero, so they can't be kept by spending them first. */
+    suspend fun revoke(points: Long) = change("$points points weren't taken back") { it - points }
+
     /** Takes [points] off the total, unless that would leave it below zero. */
     suspend fun spend(points: Long) = change("nothing was spent") { total ->
         if (total < points) throw NotEnoughFrogpointsException(points - total)
